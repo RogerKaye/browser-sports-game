@@ -37,7 +37,7 @@ export interface NextAction {
 export function nextAction(world: WorldState): NextAction {
   const app = useApp.getState();
   if (world.seasonPhase === 'OFFSEASON') {
-    return { label: `Start Season ${world.seasonNumber + 1}`, short: 'New season', run: app.startNextSeason };
+    return { label: `Start Season ${world.seasonNumber + 1}`, short: 'New season', run: () => app.startNextSeason() };
   }
   const next = nextFixture(world, myClub(world).id);
   if (!next) return { label: 'Finish Season', short: 'Finish', run: app.simSeason };
@@ -47,7 +47,7 @@ export function nextAction(world: WorldState): NextAction {
 }
 
 /** The open sub-tab of a screen; an unknown or missing one falls back to the first. */
-export function useSubTab<T extends string>(screen: 'squad' | 'league', options: ReadonlyArray<{ value: T }>): [T, (tab: T) => void] {
+export function useSubTab<T extends string>(screen: 'squad' | 'league' | 'market', options: ReadonlyArray<{ value: T }>): [T, (tab: T) => void] {
   const id = useApp((s) => (s.route.saveId !== null && s.route.screen === screen ? s.route.id : undefined));
   const tab = (options.find((o) => o.value === id) ?? options[0]!).value;
   return [tab, (next) => useApp.getState().go({ screen, id: next }, true)];

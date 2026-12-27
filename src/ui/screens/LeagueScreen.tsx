@@ -136,11 +136,37 @@ function Leaders({ world, leagueId }: { world: WorldState; leagueId: string }) {
   );
 }
 
+function ManagerCareer({ world }: { world: WorldState }) {
+  const manager = world.managers[world.humanManagerId];
+  if (!manager || manager.careerHistory.length === 0) return null;
+  const cell = 'px-1.5 py-2 text-center';
+  return (
+    <Card title={`${manager.name}'s career`} className="md:col-span-2">
+      <table className="w-full text-sm tabular-nums">
+        <thead className="text-xs text-muted">
+          <tr>{['Season', 'Club', 'W', 'D', 'L', 'Finish'].map((h, i) => <th key={h} scope="col" className={`${cell} font-medium ${i === 1 ? 'text-left' : ''}`}>{h}</th>)}</tr>
+        </thead>
+        <tbody>
+          {manager.careerHistory.slice().reverse().map((s) => (
+            <tr key={s.seasonNumber} className="border-t border-line">
+              <td className={cell}>{s.seasonNumber}</td><td className={`${cell} text-left`}>{s.clubName}</td>
+              <td className={cell}>{s.wins}</td><td className={cell}>{s.draws}</td><td className={cell}>{s.losses}</td>
+              <td className={`${cell} font-semibold ${s.finalPosition === 1 ? 'text-solid' : ''}`}>{ordinal(s.finalPosition)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="mt-3 text-sm text-muted">Reputation {manager.reputation} · {manager.trophies.length === 0 ? 'No trophies yet' : `Trophies: ${manager.trophies.join(', ')}`}</p>
+    </Card>
+  );
+}
+
 function History({ world }: { world: WorldState }) {
   if (world.seasonArchives.length === 0) return <Card><Empty>Finished seasons will be listed here.</Empty></Card>;
   const mine = myClub(world).id;
   return (
     <div className="grid gap-3 md:grid-cols-2">
+      <ManagerCareer world={world} />
       {world.seasonArchives.slice().reverse().map((a) => {
         const champion = world.clubs[a.championClubId]!;
         const own = a.table.find((r) => r.clubId === mine);

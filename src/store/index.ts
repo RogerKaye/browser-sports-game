@@ -1,8 +1,9 @@
 import { create } from 'zustand';
-import type { FormationId, SaveMeta, SetPieceTakers, TacticalDials, WorldState } from '../engine';
+import { expiringPlayers } from '../engine';
+import type { DealResult, FormationId, SaveMeta, SetPieceTakers, TacticalDials, WorldState } from '../engine';
 import { deleteSave, exportSave, importSave, listSaves, newSaveId } from '../storage';
 import { SimClient } from '../worker/client';
-import type { WorldUpdate } from '../worker/handler';
+import type { DealUpdate, WorldUpdate } from '../worker/handler';
 import { parseRoute, routeHash } from './route';
 import type { CareerRoute, Route } from './route';
 
@@ -44,7 +45,12 @@ interface AppState {
   quickSimMatch(): Promise<void>;
   simMonth(): Promise<void>;
   simSeason(): Promise<void>;
-  startNextSeason(): Promise<void>;
+  /** Asks first if contracts are about to run out, unless `confirmed`. */
+  startNextSeason(confirmed?: boolean): Promise<void>;
+  askNewSeason: boolean;
+  closeNewSeason(): void;
+  /** Runs one negotiation, e.g. `deal(() => sim.call('makeOffer', …))`. Success is announced; a refusal is for the caller to show. */
+  deal(call: () => Promise<DealUpdate>): Promise<DealResult>;
   /** Has the assistant finish the live match, if one is still in progress. */
   leaveLive(): Promise<void>;
   /** Takes over the world a live match has just stored. */
@@ -106,6 +112,7 @@ export const useApp = create<AppState>()((set, get) => {
     pendingOp: null,
     toast: null,
     historyDepth: 0,
+    askNewSeason: false,
 
     navigate(route, replace = false) {
       window.history[replace ? 'replaceState' : 'pushState'](null, '', routeHash(route));
@@ -178,7 +185,32 @@ export const useApp = create<AppState>()((set, get) => {
     quickSimMatch: () => command('Playing match', () => sim.call('quickSimMatch'), showMatch),
     simMonth: () => command('Simulating month', () => sim.call('simMonth')),
     simSeason: () => command('Simulating season', () => sim.call('simSeason')),
-    startNextSeason: () => command('Starting new season', () => sim.call('startNextSeason')),
+    startNextSeason: async (confirmed = false) => {
+      const { world } = get();
+      const clubId = world?.managers[world.humanManagerId]?.clubId;
+      const club = clubId ? world?.clubs[clubId] : undefined;
+      if (!confirmed && world && club && expiringPlayers(world, club).length > 0) {
+        set({ askNewSeason: true });
+        return;
+      }
+      set({ askNewSeason: false });
+      await command('Starting new season', () => sim.call('startNextSeason'));
+    },
+    closeNewSeason: () => set({ askNewSeason: false }),
+    deal: async (call) => {
+      let result: DealResult = { ok: false, message: 'Please wait for the current action to finish' };
+      await run('Negotiating', async () => {
+        try {
+          const update = await call();
+          accept(update);
+          result = update.deal;
+          if (result.ok && !update.saveError) get().showToast(result.message);
+        } catch (e) {
+          result = { ok: false, message: errorText(e) };
+        }
+      });
+      return result;
+    },
     // Not through `run`: it drops commands while another one runs, and this one must not be lost.
     // The worker queues it behind whatever is running.
     leaveLive: async () => {

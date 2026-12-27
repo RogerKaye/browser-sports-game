@@ -1,12 +1,14 @@
 import { ChevronRight, FastForward, FolderOpen } from 'lucide-react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { buildSeasonArchive, getLeaders, getLeagueTable } from '../../engine';
+import { buildSeasonArchive, expiringPlayers, getLeaders, getLeagueTable, wageAsk } from '../../engine';
 import type { Player, WorldState } from '../../engine';
-import { useApp } from '../../store';
+import { sim, useApp } from '../../store';
 import { clubFixtures, myClub, nextAction, nextFixture, squadOf, useWorld } from '../../store/selectors';
-import { Button, Card, Empty, FormChips, KitDot } from '../components/basics';
+import { Button, Card, Empty, FormChips, KitDot, PosTag, RatingBadge } from '../components/basics';
+import { ContractDialog } from '../components/Deals';
 import { AWARD_LABELS } from '../lib/labels';
-import { formatDate, fullName, ordinal, shortName } from '../lib/format';
+import { formatDate, fullName, money, ordinal, shortName } from '../lib/format';
 
 export function HomeScreen() {
   const world = useWorld();
@@ -119,8 +121,51 @@ function SeasonSummary({ world }: { world: WorldState }) {
           </li>
         ))}
       </ul>
+      <ExpiringContracts world={world} />
       <PrimaryAction world={world} />
     </Card>
+  );
+}
+
+/** Last chance to keep players: whoever is still on this list leaves when the new season starts. */
+function ExpiringContracts({ world }: { world: WorldState }) {
+  const [renewing, setRenewing] = useState<string | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
+  const deal = useApp((s) => s.deal);
+  const busy = useApp((s) => s.pendingOp !== null);
+  const club = myClub(world);
+  const players = expiringPlayers(world, club);
+  const player = renewing === null ? undefined : world.players[renewing];
+  const { wageBudgetWeekly, currentWagesWeekly } = club.finances;
+  const renewAll = async (): Promise<void> => {
+    const result = await deal(() => sim.call('renewExpiring'));
+    setRefused(result.ok ? null : result.message);
+  };
+  return (
+    <section id="expiring" className="mt-4 rounded-lg border border-line p-3">
+      <h2 className="text-sm font-semibold">Expiring contracts</h2>
+      {players.length === 0 ? <p className="mt-1 text-sm text-muted">Every contract is settled for next season.</p> : (
+        <>
+          <p className="mt-1 text-sm text-muted">These players leave unless you renew. Wage budget left: <span className="tabular-nums">{money(wageBudgetWeekly - currentWagesWeekly)}</span> a week.</p>
+          <ul className="mt-2 divide-y divide-line">
+            {players.map((p) => (
+              <li key={p.id} className="flex min-h-14 items-center gap-2">
+                <PosTag position={p.primaryPosition} />
+                <span className="min-w-0 flex-1 text-sm">
+                  <span className="block truncate font-medium">{shortName(p)}</span>
+                  <span className="block whitespace-nowrap text-xs tabular-nums text-muted">{p.age} yrs · asks {money(wageAsk(club, p))}</span>
+                </span>
+                <RatingBadge value={p.ovr} />
+                <Button className="px-3" disabled={busy} aria-label={`Renew ${fullName(p)}`} onClick={() => setRenewing(p.id)}>Renew</Button>
+              </li>
+            ))}
+          </ul>
+          {refused && <p role="status" className="mt-2 text-sm font-medium text-solid">{refused}</p>}
+          <Button className="mt-2 w-full" disabled={busy} onClick={() => void renewAll()}>Renew all at asked wages</Button>
+        </>
+      )}
+      {player && <ContractDialog world={world} player={player} onClose={() => setRenewing(null)} />}
+    </section>
   );
 }
 
@@ -180,7 +225,7 @@ function Alerts({ world }: { world: WorldState }) {
         ))}
       </ul>
       {expiring > 0 && (
-        <p className="mt-2 text-sm text-muted">{expiring === 1 ? '1 contract runs' : `${expiring} contracts run`} out this season and will renew automatically.</p>
+        <p className="mt-2 text-sm text-muted">{expiring === 1 ? '1 contract runs' : `${expiring} contracts run`} out this season. Renew on the player's profile, or after the last match.</p>
       )}
     </Card>
   );

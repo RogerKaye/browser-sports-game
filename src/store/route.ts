@@ -1,11 +1,11 @@
 export type CareerRoute =
   /** `id` is the open sub-tab, kept in the URL so Back returns to it. */
-  | { screen: 'home' | 'squad' | 'calendar' | 'league'; id?: string }
+  | { screen: 'home' | 'squad' | 'calendar' | 'league' | 'market'; id?: string }
   | { screen: 'player' | 'match' | 'club' | 'live'; id: string };
 
 export type Route = { saveId: null } | ({ saveId: string } & CareerRoute);
 
-const TABS = ['home', 'squad', 'calendar', 'league'] as const;
+const TABS = ['home', 'squad', 'calendar', 'market', 'league'] as const;
 
 /** Routes live in the hash (`#/c/<save>/<screen>[/<id>]`), so reload, back and forward all just work. */
 export function parseRoute(hash: string): Route {

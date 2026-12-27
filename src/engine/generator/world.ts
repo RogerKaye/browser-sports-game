@@ -4,11 +4,12 @@ import type { Rng } from '../rng';
 import { bestElevenOvr, selectBestLineup } from '../ai/lineup';
 import { calculateMarketValue, calculateOvr, calculateWageDemand, clamp } from '../ratings';
 import { generateFixtures, seasonStartDate } from '../calendar/fixtures';
+import { refreshAiListings } from '../transfers/market';
 import { CLUB_IDENTITIES, generateName } from './names';
 import { getReadableTextColor, KIT_COLORS } from './kits';
 import { fitAttributesToOvr, generatePlayer } from './player';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 interface ClubTier {
   clubs: number;
@@ -23,14 +24,14 @@ export const CLUB_TIERS: readonly ClubTier[] = [
   { clubs: 4, xiOvr: [79, 83], reputation: [82, 92], transferBudget: [45e6, 80e6], wageBudget: [1.1e6, 1.7e6], capacity: [52000, 75000] },
   { clubs: 6, xiOvr: [74, 78], reputation: [66, 80], transferBudget: [20e6, 42e6], wageBudget: [650e3, 1.05e6], capacity: [36000, 56000] },
   { clubs: 6, xiOvr: [69, 73], reputation: [50, 65], transferBudget: [10e6, 22e6], wageBudget: [380e3, 620e3], capacity: [25000, 38000] },
-  { clubs: 4, xiOvr: [65, 68], reputation: [35, 49], transferBudget: [5e6, 12e6], wageBudget: [240e3, 360e3], capacity: [18000, 27000] },
+  { clubs: 4, xiOvr: [65, 68], reputation: [35, 49], transferBudget: [5e6, 12e6], wageBudget: [260e3, 360e3], capacity: [18000, 27000] },
 ];
 
 /** Ideal 24-man composition; also used by youth intake and roster maintenance. */
 export const SQUAD_TEMPLATE: Record<Position, number> = {
   GK: 3, LB: 2, CB: 4, RB: 2, CDM: 2, CM: 3, CAM: 2, LW: 2, RW: 2, ST: 2,
 };
-const STARTERS_PER_POSITION: Record<Position, number> = {
+export const STARTERS_PER_POSITION: Record<Position, number> = {
   GK: 1, LB: 1, CB: 2, RB: 1, CDM: 1, CM: 2, CAM: 1, LW: 1, RW: 1, ST: 1,
 };
 
@@ -46,6 +47,13 @@ const AGE_PYRAMID: ReadonlyArray<{ count: number; age: [number, number] }> = [
 export function nextId(world: Pick<WorldState, 'nextIdCounter'>, prefix: string): string {
   return `${prefix}_${String(world.nextIdCounter++).padStart(4, '0')}`;
 }
+
+/** Yearly TV income, in weeks of the starting wage budget. */
+export const BROADCAST_WEEKS = 26;
+
+/** From €32M for the champions down to €4M for last place. */
+export const prizeMoney = (clubCount: number): number[] =>
+  Array.from({ length: clubCount }, (_, i) => roundTo(32e6 - (i * 28e6) / Math.max(1, clubCount - 1), 100000));
 
 const roundTo = (v: number, step: number): number => Math.round(v / step) * step;
 
@@ -212,7 +220,7 @@ export function createWorld(config: WorldConfig): WorldState {
           transferBudget: roundTo(inBand(tier.transferBudget), 100000),
           wageBudgetWeekly: roundTo(inBand(tier.wageBudget), 5000),
           currentWagesWeekly: 0,
-          annualBroadcastRevenue: roundTo(inBand(tier.wageBudget) * 40, 100000),
+          annualBroadcastRevenue: roundTo(inBand(tier.wageBudget) * BROADCAST_WEEKS, 100000),
         },
         squadIds: [],
         tactics: generateTactics(rng, formation),
@@ -258,7 +266,7 @@ export function createWorld(config: WorldConfig): WorldState {
         { name: 'SUMMER', startDate: '07-15', endDate: '08-31' },
         { name: 'WINTER', startDate: '01-01', endDate: '01-31' },
       ],
-      prizeMoneyByPosition: clubIds.map((_, i) => roundTo(40e6 - (i * 34e6) / Math.max(1, clubIds.length - 1), 100000)),
+      prizeMoneyByPosition: prizeMoney(clubIds.length),
     },
   };
   world.competitions[leagueId] = competition;
@@ -278,6 +286,7 @@ export function createWorld(config: WorldConfig): WorldState {
 
   for (const f of generateFixtures(competition, 1, rng)) world.fixtures[f.id] = f;
   if (config.humanClubId) assignHumanToClub(world, config.humanClubId === 'RANDOM' ? rng.pick(clubIds) : config.humanClubId);
+  refreshAiListings(world);
   world.rngState = rng.getState();
   return world;
 }

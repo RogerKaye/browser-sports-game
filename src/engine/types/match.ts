@@ -165,7 +165,7 @@ export interface TransferListing {
 export interface TransferOffer {
   id: string;
   playerId: string;
-  fromClubId: string;
+  fromClubId: string | null;   // Selling club; null for a free agent
   toClubId: string;
   fee: number;
   proposedWageWeekly: number;
@@ -173,7 +173,7 @@ export interface TransferOffer {
   round: 1 | 2;
   status: 'PENDING' | 'ACCEPTED' | 'COUNTERED' | 'REJECTED' | 'COMPLETED';
   counterFee?: number;
-  createdDate: string;
+  createdDate: string;         // Date of the last answer once one has been given
 }
 
 export interface SeasonAward {

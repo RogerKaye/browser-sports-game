@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createWorld, MIN_BY_GROUP, POSITION_GROUP, runOffseason, simToSeasonEnd } from '../src/engine';
+import { createWorld, MIN_BY_GROUP, POSITION_GROUP, renewExpiring, runOffseason, simToSeasonEnd } from '../src/engine';
 import type { PositionGroup } from '../src/engine';
 
 function assertFinite(value: unknown, path = 'world'): void {
@@ -17,6 +17,14 @@ describe('multi-season soak', () => {
     const world = createWorld({ seed: seed as number, humanClubId: humanClubId as string | null });
     for (let s = 0; s < 6; s++) {
       simToSeasonEnd(world);
+      for (const club of Object.values(world.clubs)) {
+        const squad = club.squadIds.map((id) => world.players[id]!);
+        expect(squad.length).toBeGreaterThanOrEqual(18);
+        expect(squad.length).toBeLessThanOrEqual(30);
+        expect(squad.filter((p) => p.primaryPosition === 'GK').length).toBeGreaterThanOrEqual(2);
+        expect(club.finances.balance).toBeGreaterThan(-60e6);
+      }
+      if (humanClubId) renewExpiring(world, humanClubId as string);
       expect(Object.keys(world.results)).toHaveLength(380);
       runOffseason(world);
       assertFinite(world);
@@ -26,8 +34,12 @@ describe('multi-season soak', () => {
       for (const club of Object.values(world.clubs)) {
         const squad = club.squadIds.map((id) => world.players[id]!);
         expect(squad.every((p) => p.contract.clubId === club.id)).toBe(true);
+        expect(club.finances.balance).toBeLessThan(400e6);
+        if (club.id === humanClubId) continue; // the user's own responsibility
+        expect(club.finances.balance).toBeGreaterThan(-10e6);
+        expect(club.finances.currentWagesWeekly).toBeLessThan(club.finances.wageBudgetWeekly * 1.35);
         expect(squad.length).toBeGreaterThanOrEqual(22);
-        expect(squad.length).toBeLessThanOrEqual(club.id === humanClubId ? 30 : 26);
+        expect(squad.length).toBeLessThanOrEqual(26);
         for (const g of Object.keys(MIN_BY_GROUP) as PositionGroup[]) {
           expect(squad.filter((p) => POSITION_GROUP[p.primaryPosition] === g).length).toBeGreaterThanOrEqual(MIN_BY_GROUP[g]);
         }

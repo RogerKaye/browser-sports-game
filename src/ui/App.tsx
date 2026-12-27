@@ -1,16 +1,19 @@
-import { CalendarDays, House, Shirt, SkipForward, Trophy, Users } from 'lucide-react';
+import { ArrowLeftRight, CalendarDays, House, Shirt, SkipForward, Trophy, Users } from 'lucide-react';
 import { useEffect } from 'react';
 import type { ReactNode } from 'react';
+import { expiringPlayers } from '../engine';
 import { useApp } from '../store';
 import { myClub, nextAction, useWorld } from '../store/selectors';
 import type { CareerRoute } from '../store';
 import { Button, KitDot } from './components/basics';
+import { Dialog } from './components/Dialog';
 import { formatFullDate } from './lib/format';
 import { CalendarScreen } from './screens/CalendarScreen';
 import { ClubScreen } from './screens/ClubScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { LiveScreen } from './screens/LiveScreen';
 import { LeagueScreen } from './screens/LeagueScreen';
+import { MarketScreen } from './screens/MarketScreen';
 import { MatchReportScreen } from './screens/MatchReportScreen';
 import { NewCareerScreen } from './screens/NewCareerScreen';
 import { PlayerScreen } from './screens/PlayerScreen';
@@ -20,6 +23,7 @@ const TABS = [
   { screen: 'home', label: 'Home', icon: House },
   { screen: 'squad', label: 'Squad', icon: Shirt },
   { screen: 'calendar', label: 'Calendar', icon: CalendarDays },
+  { screen: 'market', label: 'Market', icon: ArrowLeftRight },
   { screen: 'league', label: 'League', icon: Trophy },
 ] as const;
 
@@ -40,13 +44,13 @@ function TabButton({ tab, active, rail }: { tab: (typeof TABS)[number]; active: 
   );
 }
 
-function Shell({ screen, children }: { screen: CareerRoute['screen']; children: ReactNode }) {
+function Shell({ screen, id, children }: { screen: CareerRoute['screen']; id: string | undefined; children: ReactNode }) {
   const world = useWorld();
   const club = myClub(world);
   const busy = useApp((s) => s.pendingOp !== null);
   const navigate = useApp((s) => s.navigate);
   const action = nextAction(world);
-  const activeTab = screen === 'player' ? 'squad' : screen === 'match' || screen === 'live' ? 'calendar' : screen === 'club' ? 'league' : screen;
+  const activeTab = screen === 'player' ? (id !== undefined && world.players[id]?.contract.clubId !== club.id ? 'market' : 'squad') : screen === 'match' || screen === 'live' ? 'calendar' : screen === 'club' ? 'league' : screen;
   return (
     <div className="min-h-dvh lg:pl-[220px]">
       <aside className="fixed inset-y-0 left-0 hidden w-[220px] flex-col gap-1 border-r border-line bg-panel p-3 lg:flex">
@@ -95,12 +99,35 @@ function CareerScreen({ route }: { route: CareerRoute }) {
     case 'home': return <HomeScreen />;
     case 'squad': return <SquadScreen />;
     case 'calendar': return <CalendarScreen />;
+    case 'market': return <MarketScreen />;
     case 'league': return <LeagueScreen />;
     case 'player': return <PlayerScreen key={route.id} playerId={route.id} />;
     case 'match': return <MatchReportScreen key={route.id} fixtureId={route.id} />;
     case 'live': return <LiveScreen key={route.id} fixtureId={route.id} />;
     case 'club': return <ClubScreen key={route.id} clubId={route.id} />;
   }
+}
+
+/** Starting a season lets every player go whose contract was not renewed, so ask first. */
+function NewSeasonDialog() {
+  const world = useWorld();
+  const { closeNewSeason, startNextSeason, go } = useApp.getState();
+  const leaving = expiringPlayers(world, myClub(world));
+  return (
+    <Dialog label="Start the new season" onClose={closeNewSeason}>
+      <h2 className="text-lg font-bold">{leaving.length === 1 ? '1 player' : `${leaving.length} players`} will leave</h2>
+      <p className="mb-4 mt-1 text-sm text-muted">Their contracts run out: {leaving.map((p) => p.lastName).join(', ')}.</p>
+      <div className="space-y-2">
+        <Button
+          variant="primary" className="w-full"
+          onClick={() => { closeNewSeason(); go({ screen: 'home' }, true); requestAnimationFrame(() => document.getElementById('expiring')?.scrollIntoView({ block: 'center' })); }}
+        >
+          Review contracts
+        </Button>
+        <Button className="w-full" onClick={() => void startNextSeason(true)}>Let them go and start</Button>
+      </div>
+    </Dialog>
+  );
 }
 
 function Feedback() {
@@ -133,6 +160,7 @@ export function App() {
   const route = useApp((s) => s.route);
   const loadedId = useApp((s) => s.world?.saveId);
   const openCareer = useApp((s) => s.openCareer);
+  const askNewSeason = useApp((s) => s.askNewSeason);
   const pendingOp = useApp((s) => s.pendingOp);
   const needsLoad = route.saveId !== null && route.saveId !== loadedId;
   useEffect(() => {
@@ -144,7 +172,7 @@ export function App() {
       {route.saveId === null ? <NewCareerScreen /> : needsLoad ? (
         <p className="py-16 text-center text-sm text-muted">Loading career…</p>
       ) : route.screen === 'live' ? <CareerScreen route={route} /> : (
-        <Shell screen={route.screen}><CareerScreen route={route} /></Shell>
+        <Shell screen={route.screen} id={route.id}><CareerScreen route={route} />{askNewSeason && <NewSeasonDialog />}</Shell>
       )}
       <Feedback />
     </>

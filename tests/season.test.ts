@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  advanceDay, calculateMarketValue, commitMatch, computeStandings, createRng, createWorld, getLeagueTable, isAvailable,
+  advanceDay, calculateMarketValue, commitMatch, computeStandings, createRng, createWorld, daysBetween, getLeagueTable, isAvailable,
   openMatch, processContracts, renewContract, repairLineup, retirementChance, runOffseason, simToSeasonEnd,
 } from '../src/engine';
 import type { MatchResult, WorldState } from '../src/engine';
@@ -141,6 +141,19 @@ describe('offseason', () => {
     expect(world.managers[world.humanManagerId]!.careerHistory).toHaveLength(1);
   });
 
+  it('charges wages for the summer weeks the calendar skips', () => {
+    const world = createWorld({ seed: 18 });
+    simToSeasonEnd(world);
+    const club = world.clubs['club_04']!;
+    const { balance, currentWagesWeekly, annualBroadcastRevenue } = club.finances;
+    const position = getLeagueTable(world, 'comp_01').find((r) => r.clubId === club.id)!.position;
+    const prize = world.competitions['comp_01']!.leagueConfig!.prizeMoneyByPosition[position - 1]!;
+    const weeks = Math.floor(daysBetween(world.currentDate, '2027-07-15') / 7);
+    expect(weeks).toBeGreaterThan(5);
+    runOffseason(world);
+    expect(club.finances.balance).toBe(balance + prize + annualBroadcastRevenue - weeks * currentWagesWeekly);
+  });
+
   it('stands still during the offseason instead of running up dates and wages', () => {
     const world = createWorld({ seed: 22 });
     simToSeasonEnd(world);
@@ -151,25 +164,23 @@ describe('offseason', () => {
     expect(JSON.stringify(world)).toBe(before);
   });
 
-  it('renews every expiring human contract unless the player retires', () => {
+  it('releases every human player whose contract was not renewed', () => {
     const world = createWorld({ seed: 23, humanClubId: 'club_10' });
-    let renewed = 0;
+    let left = 0;
     for (let season = 0; season < 3; season++) {
       simToSeasonEnd(world);
       const expiring = world.clubs['club_10']!.squadIds.filter((id) => world.players[id]!.contract.yearsRemaining === 1);
       runOffseason(world);
-      // Only the 30-player cap may release someone, and it always leaves a news item.
-      const trimmed = new Set(world.news.filter((n) => n.headline.endsWith(' released')).map((n) => n.relatedPlayerId));
       for (const id of expiring) {
         const p = world.players[id];
-        if (!p || trimmed.has(id)) continue; // retired or trimmed
-        renewed++;
-        expect(p.contract.clubId).toBe('club_10');
-        expect(p.contract.yearsRemaining).toBeGreaterThanOrEqual(1);
-        expect(p.contract.yearsRemaining).toBeLessThanOrEqual(3);
+        if (!p) continue; // retired
+        left++;
+        expect(world.clubs['club_10']!.squadIds).not.toContain(id);
       }
     }
-    expect(renewed).toBeGreaterThan(8);
+    expect(left).toBeGreaterThan(3);
+    // Without any help the squad shrinks, but there is always a team to field.
+    expect(world.clubs['club_10']!.squadIds.length).toBeGreaterThanOrEqual(11);
   });
 
   it('lets AI clubs keep veterans who are still starters', () => {
@@ -188,7 +199,7 @@ describe('offseason', () => {
     expect(ai.star.contract).toMatchObject({ clubId: ai.club.id, yearsRemaining: 1 });
     expect(ai.fringe.contract.clubId).toBeNull();
     expect(ai.fringe.seasonStats.clubId).toBeNull();
-    expect(contracts(true).fringe.contract.clubId).toBe('club_05');
+    expect(contracts(true).star.contract.clubId).toBeNull();
   });
 
   it('keeps past seasons under the club they were played for, and values current', () => {

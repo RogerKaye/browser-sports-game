@@ -7,3 +7,4 @@ export * from './generator';
 export * from './calendar';
 export * from './league';
 export * from './progression';
+export * from './transfers';

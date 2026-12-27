@@ -13,7 +13,7 @@ The generator (`src/engine/generator/`) builds a balanced, fictional 20-club top
 | **Title Contenders** | 4 | `79 – 83` | `82 – 92` | `1 – 4` | `45M – 80M` | `1.1M – 1.7M` |
 | **Upper Mid-Table** | 6 | `74 – 78` | `66 – 80` | `5 – 10` | `20M – 42M` | `650K – 1.05M` |
 | **Lower Mid-Table** | 6 | `69 – 73` | `50 – 65` | `11 – 16` | `10M – 22M` | `380K – 620K` |
-| **Relegation Battlers** | 4 | `65 – 68` | `35 – 49` | `17 – 20` | `5M – 12M` | `240K – 360K` |
+| **Relegation Battlers** | 4 | `65 – 68` | `35 – 49` | `17 – 20` | `5M – 12M` | `260K – 360K` |
 
 ### Squad Composition (24 Players / Club = 480 Active Players)
 - **3 GK**
@@ -71,10 +71,10 @@ Advancing 1 calendar day runs in strict deterministic order:
 Triggered once per season when advancing from `OFFSEASON` into `seasonNumber + 1` (August/July reset):
 
 1. **Archive season:** Compute final `LeagueTableRow[]` and `SeasonAward[]` (`GOLDEN_BOOT`, `PLAYMAKER`, `GOLDEN_GLOVE`, `PLAYER_OF_SEASON`, `YOUNG_PLAYER` age ≤ 21), push to `world.seasonArchives`, and update `manager.careerHistory`.
-2. **Prize money & finances:** Award `leagueConfig.prizeMoneyByPosition[rank - 1]` + `annualBroadcastRevenue` to each club's balance. Refresh `transferBudget` and `wageBudgetWeekly` scaled by club reputation and finish.
+2. **Prize money & finances:** Award `leagueConfig.prizeMoneyByPosition[rank - 1]` + `annualBroadcastRevenue` to each club's balance. Refresh `transferBudget` and `wageBudgetWeekly` scaled by club reputation and finish. Prize money runs from €32M (1st) to €4M (20th); `annualBroadcastRevenue` starts at 26 weeks of the wage budget. Wages are also charged for the summer weeks the calendar skips.
 3. **Contract updates:** Runs **after** steps 4 and 5, so players are judged and paid at their new age and `OVR`. Decrement `contract.yearsRemaining`, then for expired contracts:
    - **AI clubs** keep players up to age `33` (GK `35`) whose squad value (`OVR` plus credit for potential) is within `11` of the club's best-XI average. Older players still within `4` `OVR` of that average renew for 1 year. Nobody is released if it would break a positional minimum.
-   - **Human club (M1–M3):** every expiring player who does not retire is renewed automatically (`2–3` years, or `1–2` from age `31`), and a news item says so. M4 replaces this with a renew/release prompt.
+   - **Human club:** the season summary lists every expiring contract with a Renew button (or all at once at the asked wages). Starting the season with contracts open asks for confirmation; whoever was not renewed becomes a free agent.
 4. **Player Aging & Attribute Growth/Decline:**
    - Increment `age += 1`, reset `seasonStats` (moving prior year into `pastSeasons`), reset `yellowsThisSeason = 0`, set `fitness = 100`.
    - **Growth phase (`17–23`, GK `17–25`):** Positive delta toward `POT`, boosted by playing time (`minutes / 1800`) and good avg rating (`> 6.8`). Technical + Physical + Mental attributes rise proportionally.
@@ -86,7 +86,7 @@ Triggered once per season when advancing from `OFFSEASON` into `seasonNumber + 1
    - Retired players are removed from club squads and free agency (keep minimal archive stats inside awards/history).
 6. **Youth Intake:**
    - Generate `2–3` academy prospects (`age 17–18`, `OVR 52–66`, `POT 68–92` scaled slightly by club reputation) per club so every roster stays around `22–26` players and league-wide average age stays steady at `~25.5` over 20+ seasons.
-   - **Roster maintenance (temporary, M1–M3):** clubs over the limit (AI `25`, human `30`) release their lowest-value surplus players. Clubs below a positional minimum (`2 GK, 6 DEF, 5 MID, 4 ATT`) or `22` players sign the best available free agents, with no fees or bids. The human club gets a `SYSTEM` news item for each such release or signing. Once the M4 Free Agents screen exists, automatic signings apply to AI clubs only.
+   - **Roster maintenance (AI clubs):** clubs over the limit (AI `25`, human `30`) release their lowest-value surplus players. Clubs below a positional minimum (`2 GK, 6 DEF, 5 MID, 4 ATT`) or `22` players sign the best available free agents, with no fees or bids. The human club gets a `SYSTEM` news item for each such release or signing. Once the M4 Free Agents screen exists, automatic signings apply to AI clubs only. AI clubs renew and sign only within `1.05 ×` their wage budget and release well-paid reserves if above it, unless they are short of players. The human club is only topped up automatically if it could not field a team (below `11` players or without a goalkeeper).
 7. **Board expectations & fixtures:** Recompute `expectedFinish` from updated club squad strengths, generate next season's fixtures, set `seasonPhase = 'PRESEASON'`, reset `currentDate` to July 15 of the new year. The previous season's `fixtures` and `results` are cleared to keep saves small; `seasonArchives`, each player's `pastSeasons` and up to `30` watched `matchLogs` are kept.
 
 ---
@@ -141,6 +141,13 @@ function calculateWageDemand(player: Player): number {
   - User can toggle **List for Transfer** on any squad player (sets `askingPrice = marketValue` or custom amount).
   - During transfer windows, AI clubs with budget and positional need occasionally send bids (`0.85–1.15× marketValue`). User taps **Accept / Reject**.
   - User can also **Release** a player directly to free agency (if desired, simple small severance warning).
+- **Rules added in M4:**
+  - A player's wage must fit `1.05 × wageBudgetWeekly`, unless the club has fewer than `18` players or `2` goalkeepers. No club may sell or release below those numbers.
+  - `clubReputationBonus = (reputation - 50) * 0.002`. Players refuse clubs far below their level: `ovr > 65 + (reputation - 35) * 0.316 + 7` (`+ 13` when renewing).
+  - A listed player's price is the asking price. After a rejection or collapsed talks the seller waits `7` days.
+  - A player moves at most once a season through the AI market. Unanswered offers lapse at the deadline.
+  - An unlisted starter only joins an AI club of equal or higher reputation. Without this the market levels the league and champions fall below the `78`-point calibration target.
+  - Severance on release is `12` weeks' wages. Contracts can run `5` years in total.
 - **AI Roster Maintenance:**
   - During each transfer window, AI clubs inspect positional minimums (`2 GK, 6 DEF, 5 MID, 4 ATT`).
   - If short (e.g., due to retirements or sales), they sign the highest-OVR affordable free agent first, or buy a transfer-listed player within budget.

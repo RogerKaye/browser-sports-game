@@ -5,9 +5,10 @@ import type { Club, Player, Position, SetPieceTakers, WorldState } from '../../e
 import { useApp } from '../../store';
 import { myClub, squadOf, useSubTab, useWorld } from '../../store/selectors';
 import { Bar, Button, Card, PosTag, RatingBadge, Segmented, StatusBadges } from '../components/basics';
+import { ClubFinances } from '../components/Finances';
 import { TacticControls } from '../components/TacticControls';
 import { PlayerTable } from '../components/PlayerTables';
-import { fullName, money, ratingColor, shortName } from '../lib/format';
+import { fullName, ratingColor, shortName } from '../lib/format';
 
 type Tab = 'lineup' | 'stats' | 'attributes' | 'contracts';
 const TABS: Array<{ value: Tab; label: string }> = [
@@ -26,28 +27,6 @@ export function SquadScreen() {
       {tab === 'contracts' && <ClubFinances club={club} />}
       {tab === 'lineup' ? <Lineup world={world} club={club} /> : <PlayerTable players={squadOf(world, club)} view={tab} />}
     </div>
-  );
-}
-
-function ClubFinances({ club }: { club: Club }) {
-  const { balance, transferBudget, currentWagesWeekly: wages, wageBudgetWeekly: budget } = club.finances;
-  const usage = budget > 0 ? Math.min(100, Math.max(0, (100 * wages) / budget)) : 100;
-  return (
-    <Card title="Club Finances">
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm tabular-nums sm:grid-cols-3">
-        <div><dt className="mb-1 text-xs text-muted">Cash balance</dt><dd className="font-semibold">{money(balance)}</dd></div>
-        <div><dt className="mb-1 text-xs text-muted">Transfer budget</dt><dd className="font-semibold">{money(transferBudget)}</dd></div>
-        <div className="col-span-2 sm:col-span-1">
-          <dt className="mb-1 text-xs text-muted">Weekly wages</dt>
-          <dd className="font-semibold">
-            {money(wages)} / {money(budget)}
-            <span className="mt-1.5 block">
-              <Bar value={usage} label="Wage budget used" color={wages > budget ? 'var(--color-poor)' : 'var(--color-accent)'} />
-            </span>
-          </dd>
-        </div>
-      </dl>
-    </Card>
   );
 }
 

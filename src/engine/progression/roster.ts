@@ -1,14 +1,15 @@
 import type { Club, Player, Position, PositionGroup, WorldState } from '../types';
 import type { Rng } from '../rng';
-import { bestElevenOvr } from '../ai/lineup';
+import { bestElevenOvr, selectBestLineup } from '../ai/lineup';
 import { addNews } from '../calendar/news';
 import { createContract, generatePlayer } from '../generator/player';
 import { nextId, SQUAD_TEMPLATE } from '../generator/world';
-import { ALL_POSITIONS, calculateMarketValue, clamp, POSITION_GROUP } from '../ratings';
+import { canPayWage, updateWages, WAGE_TOLERANCE } from '../transfers/terms';
+import { ALL_POSITIONS, calculateMarketValue, calculateWageDemand, clamp, POSITION_GROUP } from '../ratings';
 
 export const MIN_BY_GROUP: Record<PositionGroup, number> = { GK: 2, DEF: 6, MID: 5, ATT: 4 };
 const TARGET_SQUAD = 24;
-const MAX_AI_SQUAD = 25;
+export const MAX_AI_SQUAD = 25;
 const MAX_HUMAN_SQUAD = 30;
 const FREE_AGENT_CAP = 60;
 
@@ -33,6 +34,7 @@ export function releasePlayer(world: WorldState, playerId: string): void {
   player.contract = createContract(player, null, 0, world.seasonNumber);
   player.seasonStats.clubId = null;
   player.marketValue = 0;
+  delete world.transferListings[playerId];
   world.freeAgentIds.push(playerId);
 }
 
@@ -44,37 +46,49 @@ export function renewContract(world: WorldState, playerId: string, years: number
 }
 
 /** What a player is worth to a squad: current level plus credit for realistic upside. */
-function squadValue(p: Player): number {
+export function squadValue(p: Player): number {
   const upside = p.age <= 23 ? 0.52 : p.age <= 26 ? 0.35 : 0;
   return p.ovr + (p.pot - p.ovr) * upside - Math.max(0, p.age - 31) * 0.8;
 }
 
-function groupCount(squad: readonly Player[], group: PositionGroup): number {
+export function groupCount(squad: readonly Player[], group: PositionGroup): number {
   return squad.filter((p) => POSITION_GROUP[p.primaryPosition] === group).length;
 }
 
-function canSpare(squad: readonly Player[], p: Player): boolean {
+export function canSpare(squad: readonly Player[], p: Player): boolean {
   const group = POSITION_GROUP[p.primaryPosition];
   return groupCount(squad, group) > MIN_BY_GROUP[group];
 }
 
 /**
- * Ticks contracts down. AI clubs keep expired players who are still good (or promising) enough.
+ * Ticks contracts down. AI clubs keep expired players who are still good (or promising) enough and fit the wage budget;
+ * the human club's are gone unless the user renewed them.
  * Runs after ageing and retirements, so it judges players at their new age and OVR.
  */
 export function processContracts(world: WorldState, club: Club, rng: Rng, isHuman: boolean): void {
   const standard = bestElevenOvr(club, world.players);
+  const wageLimit = club.finances.wageBudgetWeekly * WAGE_TOLERANCE;
   for (const p of squadPlayers(world, club)) {
     p.contract.yearsRemaining -= 1;
     if (p.contract.yearsRemaining > 0) continue;
     if (isHuman) {
-      // TODO(M4): replace with the human club's renew/release prompt.
-      renewContract(world, p.id, p.age >= 31 ? rng.int(1, 2) : rng.int(2, 3));
+      // The user was asked to renew before starting the season; whoever is left leaves.
+      releasePlayer(world, p.id);
+      addNews(world, {
+        category: 'SYSTEM',
+        headline: `${p.firstName} ${p.lastName} leaves`,
+        body: 'The contract ran out and was not renewed.',
+        relatedClubId: club.id,
+        relatedPlayerId: p.id,
+      });
       continue;
     }
     // "Club tier minimum" is measured against the club's own current XI, less normal squad depth.
     const maxAge = p.primaryPosition === 'GK' ? 35 : 33;
-    const goodEnough = p.age <= maxAge && squadValue(p) >= standard - 11;
+    updateWages(world, club);
+    const newWages = club.finances.currentWagesWeekly - p.contract.wageWeekly + calculateWageDemand(p);
+    const affordable = newWages <= wageLimit || squadValue(p) >= standard;
+    const goodEnough = p.age <= maxAge && squadValue(p) >= standard - 11 && affordable;
     if (p.age > maxAge && p.ovr >= standard - 4) {
       renewContract(world, p.id, 1); // still starting calibre
     } else if (goodEnough || !canSpare(squadPlayers(world, club), p)) {
@@ -126,7 +140,21 @@ export function youthIntake(world: WorldState, club: Club, rng: Rng): void {
 }
 
 /** Academy quality follows reputation, a little more steeply at the top, so club tiers persist over decades. */
-export const YOUTH = { potBase: 61, potPerReputation: 0.21, eliteReputation: 70, eliteBonus: 0.5, potSpread: 4.5 } as const;
+export const YOUTH = { potBase: 57, potPerReputation: 0.24, eliteReputation: 70, eliteBonus: 0.5, potSpread: 4.5 } as const;
+
+/** Lets the best-paid squad players go until the club is back inside its wage limit. Its strongest eleven always stay. */
+function shedWages(world: WorldState, club: Club): void {
+  const { lineupIds } = selectBestLineup(club, world.players);
+  while (club.finances.currentWagesWeekly > club.finances.wageBudgetWeekly * WAGE_TOLERANCE && club.squadIds.length > TARGET_SQUAD - 2) {
+    const squad = squadPlayers(world, club);
+    const victim = squad
+      .filter((p) => !lineupIds.includes(p.id) && canSpare(squad, p))
+      .sort((a, b) => b.contract.wageWeekly - a.contract.wageWeekly || (a.id < b.id ? -1 : 1))[0];
+    if (!victim) return;
+    releasePlayer(world, victim.id);
+    updateWages(world, club);
+  }
+}
 
 /** Releases surplus players, then covers any shortage from the free-agent pool. */
 export function balanceRoster(world: WorldState, club: Club, isHuman: boolean): void {
@@ -152,11 +180,14 @@ export function balanceRoster(world: WorldState, club: Club, isHuman: boolean): 
     }
   }
 
+  updateWages(world, club);
+  if (!isHuman) shedWages(world, club);
   const sign = (group: PositionGroup | null): boolean => {
     let best: Player | null = null;
     for (const id of world.freeAgentIds) {
       const p = world.players[id];
       if (!p || (group !== null && POSITION_GROUP[p.primaryPosition] !== group)) continue;
+      if (!isHuman && !canPayWage(world, club, p, calculateWageDemand(p))) continue;
       if (best === null || squadValue(p) > squadValue(best)) best = p;
     }
     if (!best) return false;
@@ -165,17 +196,24 @@ export function balanceRoster(world: WorldState, club: Club, isHuman: boolean): 
     best.seasonStats.clubId = club.id;
     best.marketValue = calculateMarketValue(best);
     club.squadIds.push(best.id);
+    updateWages(world, club);
     if (isHuman) {
       addNews(world, {
         category: 'SYSTEM',
         headline: `${best.firstName} ${best.lastName} joins on a free`,
-        body: 'Signed automatically because the squad was short of players.',
+        body: 'Signed automatically because the club could not have fielded a team.',
         relatedClubId: club.id,
         relatedPlayerId: best.id,
       });
     }
     return true;
   };
+  if (isHuman) {
+    // Signings are the user's job; this only makes sure there is a team to field.
+    while (groupCount(squadPlayers(world, club), 'GK') < 1 && sign('GK'));
+    while (club.squadIds.length < 11 && sign(null));
+    return;
+  }
   for (const group of Object.keys(MIN_BY_GROUP) as PositionGroup[]) {
     while (groupCount(squadPlayers(world, club), group) < MIN_BY_GROUP[group] && sign(group));
   }

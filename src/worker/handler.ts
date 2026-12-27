@@ -1,9 +1,9 @@
 import {
-  advanceDay, autoPick, bestElevenOvr, commitMatch, createWorld, humanClubId, openMatch, runOffseason, scheduledOn, setDials, setFormation, setTaker,
+  advanceDay, answerBid, answerCounter, autoPick, bestElevenOvr, commitMatch, createWorld, extendContract, humanClubId, makeOffer, openMatch, releaseFromContract, renewExpiring, runOffseason, scheduledOn, setDials, setFormation, setListing, setTaker, signFreeAgent,
   simDays, simToNextHumanMatch, simToSeasonEnd, swapPlayers,
 } from '../engine';
 import type {
-  FormationId, MatchEvent, MatchResult, MatchSession, MatchStepResult, SetPieceTakers, TacticalDials, TacticsPatch, WorldState,
+  ContractTerms, DealResult, FormationId, MatchEvent, MatchResult, MatchSession, MatchStepResult, SetPieceTakers, TacticalDials, TacticsPatch, WorldState,
 } from '../engine';
 import type { LiveJournal } from '../storage';
 
@@ -30,6 +30,11 @@ export interface WorldUpdate {
   saveError: string | null;
   /** The human club's match, when this command played one. */
   playedFixtureId: string | null;
+}
+
+/** The answer to an offer. The world is included even when the answer is no, because talks change it too. */
+export interface DealUpdate extends WorldUpdate {
+  deal: DealResult;
 }
 
 /** Where careers are kept; injected so tests can run without a browser. */
@@ -219,6 +224,12 @@ export function createSimApi(store: SaveStore) {
       return { world: toClient(world), saveError, playedFixtureId };
     });
 
+  const deal = async (negotiate: (world: WorldState, clubId: string) => DealResult): Promise<DealUpdate> => {
+    let result: DealResult = { ok: false, message: '' };
+    const update = await mutate((w, club) => { result = negotiate(w, club); });
+    return { ...update, deal: result };
+  };
+
   return {
     previewClubs: async (seed: number): Promise<ClubPreview[]> => {
       const world = createWorld({ seed });
@@ -276,6 +287,15 @@ export function createSimApi(store: SaveStore) {
     setTaker: (role: keyof SetPieceTakers, playerId: string) => mutate((w, club) => setTaker(w, club, role, playerId)),
     swapPlayers: (a: string, b: string) => mutate((w, club) => swapPlayers(w, club, a, b)),
     autoPick: () => mutate((w, club) => autoPick(w, club)),
+
+    signFreeAgent: (playerId: string, terms: ContractTerms) => deal((w, club) => signFreeAgent(w, club, playerId, terms)),
+    makeOffer: (playerId: string, fee: number, terms: ContractTerms) => deal((w, club) => makeOffer(w, club, playerId, fee, terms)),
+    answerCounter: (offerId: string, fee: number | null) => deal((w, club) => answerCounter(w, club, offerId, fee)),
+    answerBid: (offerId: string, accept: boolean) => deal((w, club) => answerBid(w, club, offerId, accept)),
+    setListing: (playerId: string, askingPrice: number | null) => deal((w, club) => setListing(w, club, playerId, askingPrice)),
+    releasePlayer: (playerId: string) => deal((w, club) => releaseFromContract(w, club, playerId)),
+    renewPlayer: (playerId: string, terms: ContractTerms) => deal((w, club) => extendContract(w, club, playerId, terms)),
+    renewExpiring: () => deal((w, club) => renewExpiring(w, club)),
 
     /** Opens today's match to be stepped through; one at a time. */
     startLiveMatch: (fixtureId: string): Promise<LiveUpdate> =>

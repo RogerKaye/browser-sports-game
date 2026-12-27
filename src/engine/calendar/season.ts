@@ -1,5 +1,6 @@
 import type { Fixture, WorldState } from '../types';
 import { addDays, weekday } from './dates';
+import { runTransferDay } from '../transfers/market';
 import { humanClubId, simulateFixture } from './matchday';
 import { addNews } from './news';
 
@@ -60,7 +61,6 @@ function playToday(world: WorldState, options: AdvanceOptions): AdvanceResult {
   return { playedFixtureIds: today.map((f) => f.id), pendingHumanFixtureId: null, seasonEnded };
 }
 
-// TODO(M4): turn this into the renew/release prompt once contract tools exist.
 function notifyExpiringContracts(world: WorldState): void {
   const human = humanClubId(world);
   const club = human === null ? undefined : world.clubs[human];
@@ -72,14 +72,14 @@ function notifyExpiringContracts(world: WorldState): void {
   if (names.length === 0) return;
   addNews(world, {
     category: 'BOARD',
-    headline: `${names.length} expiring contract${names.length === 1 ? '' : 's'} will be renewed`,
-    body: `Renewed automatically, unless the player retires, until contract tools are enabled: ${names.join(', ')}.`,
+    headline: `${names.length} expiring contract${names.length === 1 ? '' : 's'} to decide on`,
+    body: `Renew before the new season starts or they leave: ${names.join(', ')}.`,
     relatedClubId: club.id,
   });
 }
 
 /**
- * Advances one calendar day: heal → recover → fixtures → weekly wages → season-end check.
+ * Advances one calendar day: heal → recover → transfers → fixtures → weekly wages → season-end check.
  * If a previous call paused on the current date, this call finishes that date instead of moving on.
  */
 export function advanceDay(world: WorldState, options: AdvanceOptions = {}): AdvanceResult {
@@ -88,6 +88,7 @@ export function advanceDay(world: WorldState, options: AdvanceOptions = {}): Adv
   if (scheduledOn(world, world.currentDate).length === 0) {
     world.currentDate = addDays(world.currentDate, 1);
     healAndRecover(world);
+    runTransferDay(world);
     if (weekday(world.currentDate) === 1) payWages(world);
   }
   return playToday(world, options);

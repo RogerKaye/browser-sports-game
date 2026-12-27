@@ -56,7 +56,7 @@ Must compile and run directly in Node.js (via `Vitest` and `tsx scripts/calibrat
 - **`progression/`** — Daily fitness recovery, injury healing, card suspension decrements, offseason aging/growth, youth intake, and retirements.
 - **`league/`** — Standings table calculation (Points → GD → GF → Head-to-Head → Name), stat leaders, awards, and compact `SeasonArchive` builder.
 - **`ai/`** — Pre-match lineup selection (respecting injuries, suspensions, stamina, and position fit), in-match sub/tactic logic, and basic roster maintenance.
-- **`transfers/`** *(M4)* — Market valuation, wage demand formula, free agent decisions, transfer window gating, and 2-round negotiation logic.
+- **`transfers/`** *(M4)* — Market valuation, wage demand formula, free agent decisions, transfer window gating, 2-round negotiation logic and the daily AI market (`runTransferDay`, on its own seeded random stream). World schema version `2` marks the M4 economy; `storage/migrations.ts` upgrades older saves.
 
 ### 2. `src/storage/` (Dexie Persistence)
 Encapsulates IndexedDB schema, migrations, save slots, and JSON export/import.

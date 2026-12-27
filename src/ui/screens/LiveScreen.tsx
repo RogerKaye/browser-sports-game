@@ -6,6 +6,8 @@ import type { Club, FormationId, Kit, MatchStepResult, Player, TacticalDials, Wo
 import { sim, useApp } from '../../store';
 import { myClub, useWorld } from '../../store/selectors';
 import { Bar, Button, Empty, PosTag, Segmented } from '../components/basics';
+import { Commentary } from '../components/Commentary';
+import { Dialog } from '../components/Dialog';
 import { TacticControls } from '../components/TacticControls';
 import { matchRatingColor, shortName } from '../lib/format';
 import type { Banner } from '../match/choreography';
@@ -158,16 +160,6 @@ function LiveMatch({ player, fixtureId }: { player: LiveMatchPlayer; fixtureId: 
   );
 }
 
-function Dialog({ label, wide, children }: { label: string; wide?: boolean; children: ReactNode }) {
-  return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-app/80 p-3">
-      <div role="dialog" aria-modal="true" aria-label={label} className={`max-h-full w-full overflow-y-auto rounded-xl border border-line bg-panel p-4 ${wide ? 'max-w-3xl' : 'max-w-sm'}`}>
-        {children}
-      </div>
-    </div>
-  );
-}
-
 function Swatch({ kit }: { kit: Kit }) {
   return <span aria-hidden className="size-3.5 shrink-0 rounded-full border border-muted" style={{ background: kit.color }} />;
 }
@@ -283,16 +275,7 @@ const FEED_LENGTH = 80;
 
 function Feed({ view }: { view: LiveView }) {
   if (view.feed.length === 0) return <Empty>Waiting for kick-off.</Empty>;
-  return (
-    <ol className="divide-y divide-line px-1">
-      {view.feed.slice(-FEED_LENGTH).reverse().map((e) => (
-        <li key={e.id} className={`flex gap-3 py-2 text-sm ${e.type === 'GOAL' ? 'font-bold text-accent' : e.isHighlight ? 'font-medium text-ink' : 'text-muted'}`}>
-          <span className="w-10 shrink-0 text-right tabular-nums">{e.minute}{e.stoppageMinute > 0 && `+${e.stoppageMinute}`}'</span>
-          <span className="min-w-0">{e.commentary}{e.xg !== undefined && e.type.startsWith('SHOT') && <span className="tabular-nums"> ({e.xg.toFixed(2)} xG)</span>}</span>
-        </li>
-      ))}
-    </ol>
-  );
+  return <Commentary events={view.feed.slice(-FEED_LENGTH).reverse()} />;
 }
 
 function LiveTactics({ player, world, step, side, over }: {

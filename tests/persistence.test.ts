@@ -182,3 +182,34 @@ describe('simulation worker API', () => {
     expect(clubs.map((c) => c.name)).toEqual(Object.values(world.clubs).map((c) => c.name));
   });
 });
+
+describe('milestone 4', () => {
+  it('upgrades a version 1 save to the new economy', () => {
+    const old = createWorld({ seed: 3, humanClubId: 'club_08' });
+    old.schemaVersion = 1;
+    old.transferListings = {};
+    old.competitions['comp_01']!.leagueConfig!.prizeMoneyByPosition = Array.from({ length: 20 }, () => 40e6);
+    old.clubs['club_01']!.finances.annualBroadcastRevenue = 80e6;
+    const world = migrateWorld(old);
+    expect(world.schemaVersion).toBe(SCHEMA_VERSION);
+    expect(world.clubs['club_01']!.finances.annualBroadcastRevenue).toBe(52e6);
+    const prizes = world.competitions['comp_01']!.leagueConfig!.prizeMoneyByPosition;
+    expect([prizes[0], prizes[19], prizes.length]).toEqual([32e6, 4e6, 20]);
+    expect(Object.keys(world.transferListings).length).toBeGreaterThan(15);
+  });
+
+  it('stores deals and reports refusals without failing the command', async () => {
+    const { db, api } = setup();
+    const { world } = await api.createCareer(career);
+    const p = world.players[world.freeAgentIds[0]!]!;
+    const low = await api.signFreeAgent(p.id, { wage: 1, years: 2 });
+    expect(low.deal.ok).toBe(false);
+    expect(low.deal.message).not.toBe('');
+    const mine = world.clubs['club_08']!.squadIds[5]!;
+    const listed = await api.setListing(mine, 5e6);
+    expect(listed.deal.ok).toBe(true);
+    expect((await readSave('save_a', db)).transferListings[mine]).toMatchObject({ clubId: 'club_08', askingPrice: 5e6 });
+    expect((await api.setListing(mine, null)).world.transferListings[mine]).toBeUndefined();
+    await expect(api.signFreeAgent(p.id, { wage: 9000, years: 9 })).rejects.toThrow('1 to 4 years');
+  });
+});

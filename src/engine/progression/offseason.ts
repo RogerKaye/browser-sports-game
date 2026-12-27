@@ -1,12 +1,14 @@
 import type { Club, LeagueTableRow, WorldState } from '../types';
 import { createRng } from '../rng';
 import { bestElevenOvr, repairLineup, selectBestLineup } from '../ai/lineup';
+import { daysBetween } from '../calendar/dates';
 import { generateFixtures, seasonStartDate } from '../calendar/fixtures';
 import { humanClubId } from '../calendar/matchday';
 import { addNews } from '../calendar/news';
 import { emptySeasonStats } from '../generator/player';
 import { buildSeasonArchive } from '../league';
 import { calculateMarketValue, clamp } from '../ratings';
+import { refreshAiListings } from '../transfers/market';
 import { agePlayer, retirementChance } from './aging';
 import { balanceRoster, processContracts, pruneFreeAgents, removePlayer, youthIntake } from './roster';
 
@@ -22,7 +24,7 @@ function settleClub(world: WorldState, club: Club, row: LeagueTableRow, prize: n
   const finish = 1.15 - (0.3 * (row.position - 1)) / Math.max(1, clubCount - 1);
   const scale = clamp((club.reputation - 30) / 60, 0.05, 1.05);
   f.transferBudget = Math.max(0, Math.round((Math.min(f.balance * 0.7, (3 + 72 * scale ** 1.7) * 1e6) * finish) / 1e5) * 1e5);
-  f.wageBudgetWeekly = Math.round(((210 + 1350 * scale ** 1.5) * 1e3 * finish) / 5e3) * 5e3;
+  f.wageBudgetWeekly = Math.round(((260 + 1350 * scale ** 1.5) * 1e3 * finish) / 5e3) * 5e3;
   club.boardConfidence = Math.round(clamp(club.boardConfidence + (club.expectedFinish - row.position) * 2.5, 0, 100));
 
   const manager = club.managerId === null ? undefined : world.managers[club.managerId];
@@ -51,7 +53,9 @@ export function runOffseason(world: WorldState): void {
   const human = humanClubId(world);
   const leagues = Object.values(world.competitions).filter((c) => c.type === 'LEAGUE');
 
-  // 1-2. Archive, awards, money, manager history.
+  // 1-2. Archive, awards, money, manager history. Wages are also due for the summer weeks the calendar skips.
+  const summerWeeks = Math.floor(daysBetween(world.currentDate, seasonStartDate(world.seasonNumber + 1)) / 7);
+  for (const club of Object.values(world.clubs)) club.finances.balance -= summerWeeks * club.finances.currentWagesWeekly;
   for (const league of leagues) {
     const archive = buildSeasonArchive(world, league.id);
     world.seasonArchives.push(archive);
@@ -101,7 +105,6 @@ export function runOffseason(world: WorldState): void {
   // 6. Youth intake and roster balance. Weaker clubs get first pick of the free agents.
   for (const club of clubs) youthIntake(world, club, rng);
   for (const club of clubs.slice().sort((a, b) => a.reputation - b.reputation || (a.id < b.id ? -1 : 1))) {
-    // TODO(M4): stop auto-signing free agents for the human club once the Free Agents screen exists.
     balanceRoster(world, club, club.id === human);
   }
   pruneFreeAgents(world);
@@ -130,6 +133,9 @@ export function runOffseason(world: WorldState): void {
       });
     for (const f of generateFixtures(league, world.seasonNumber, rng)) world.fixtures[f.id] = f;
   }
+  // Last season's deals and offers are history, and the summer window opens with fresh listings.
+  world.transferOffers = {};
+  refreshAiListings(world);
   world.seasonPhase = 'PRESEASON';
   world.rngState = rng.getState();
 }

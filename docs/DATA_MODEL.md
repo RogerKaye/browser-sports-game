@@ -508,7 +508,7 @@ export interface TransferListing {
 export interface TransferOffer {
   id: string;
   playerId: string;
-  fromClubId: string;
+  fromClubId: string | null; // null for a free agent
   toClubId: string;
   fee: number;
   proposedWageWeekly: number;

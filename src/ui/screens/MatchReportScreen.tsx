@@ -1,26 +1,45 @@
 import { Star } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { Club, MatchPlayerRating, MatchResult, MatchTeamStats, WorldState } from '../../engine';
+import type { Club, MatchEvent, MatchPlayerRating, MatchResult, MatchTeamStats, WorldState } from '../../engine';
 import { sim, useApp } from '../../store';
 import { myClub, useWorld } from '../../store/selectors';
+import { readMatchLog } from '../../storage';
 import { BackButton } from '../components/BackButton';
 import { Card, Empty, KitDot, PosTag, Segmented } from '../components/basics';
+import { Commentary } from '../components/Commentary';
 import { formatDate, matchRatingColor, shortName } from '../lib/format';
 
 export function MatchReportScreen({ fixtureId }: { fixtureId: string }) {
   const world = useWorld();
   const [report, setReport] = useState<MatchResult | null | undefined>(undefined);
+  const [log, setLog] = useState<MatchEvent[] | null>(null);
+  const [tab, setTab] = useState<'report' | 'commentary'>('report');
+  const { saveId } = world;
   useEffect(() => {
     let current = true;
+    // Only matches the user watched have one.
+    readMatchLog(saveId, fixtureId).then((events) => current && setLog(events), () => undefined);
     sim.call('getMatchReport', fixtureId).then((r) => current && setReport(r), () => current && setReport(null));
     return () => { current = false; };
-  }, [fixtureId]);
+  }, [saveId, fixtureId]);
   return (
     <div className="mx-auto max-w-4xl space-y-4">
       <BackButton />
       {report === null && <Empty>This report is no longer available. Match reports are kept until the season ends.</Empty>}
-      {report && <Report world={world} report={report} />}
+      {report && log && <Segmented label="Match view" value={tab} onChange={setTab} options={[{ value: 'report', label: 'Report' }, { value: 'commentary', label: 'Commentary' }]} />}
+      {report && (log && tab === 'commentary' ? <MatchLog events={log} /> : <Report world={world} report={report} />)}
     </div>
+  );
+}
+
+function MatchLog({ events }: { events: MatchEvent[] }) {
+  const [show, setShow] = useState<'key' | 'all'>('key');
+  const shown = show === 'all' ? events : events.filter((e) => e.isHighlight);
+  return (
+    <Card className="space-y-2">
+      <Segmented label="Events shown" value={show} onChange={setShow} options={[{ value: 'key', label: 'Key Events' }, { value: 'all', label: 'All' }]} />
+      {shown.length === 0 ? <Empty>No key events in this match.</Empty> : <Commentary events={shown} />}
+    </Card>
   );
 }
 

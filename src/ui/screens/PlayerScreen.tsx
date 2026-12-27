@@ -4,6 +4,7 @@ import { useApp } from '../../store';
 import { useWorld } from '../../store/selectors';
 import { BackButton } from '../components/BackButton';
 import { Bar, Card, Empty, KitDot, RatingBadge, Segmented, StatusBadges } from '../components/basics';
+import { PlayerActions } from '../components/Deals';
 import { ATTRIBUTE_LABELS } from '../components/PlayerTables';
 import { fullName, money, ratingColor } from '../lib/format';
 
@@ -43,6 +44,8 @@ export function PlayerScreen({ playerId }: { playerId: string }) {
           <RatingBadge value={p.pot} label="POT" large />
         </div>
       </Card>
+
+      <PlayerActions world={world} player={p} />
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         {GROUPS.map(([title, keys]) => (
