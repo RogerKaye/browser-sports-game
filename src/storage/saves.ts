@@ -1,0 +1,110 @@
+import type { SaveMeta, WorldState } from '../engine';
+import { getDb } from './db';
+import type { SoccerDB } from './db';
+import { migrateWorld } from './migrations';
+
+const EXPORT_FORMAT = 'browser-soccer-manager-save';
+
+interface SaveFile {
+  format: typeof EXPORT_FORMAT;
+  exportedAt: string;
+  meta: SaveMeta;
+  world: WorldState;
+}
+
+export const newSaveId = (): string => `save_${crypto.randomUUID()}`;
+
+/** The list entry is derived from the world, so the two can never disagree. */
+export function describeSave(world: WorldState, previous: Pick<SaveMeta, 'name' | 'createdAt'>, now: string): SaveMeta {
+  const manager = world.managers[world.humanManagerId];
+  const club = manager?.clubId ? world.clubs[manager.clubId] : undefined;
+  return {
+    id: world.saveId,
+    name: previous.name,
+    schemaVersion: world.schemaVersion,
+    createdAt: previous.createdAt,
+    updatedAt: now,
+    humanManagerName: manager?.name ?? '',
+    clubName: club?.name ?? null,
+    leagueName: world.competitions[world.activeCompetitionId]?.name ?? '',
+    seasonNumber: world.seasonNumber,
+    currentDate: world.currentDate,
+  };
+}
+
+export async function listSaves(db: SoccerDB = getDb()): Promise<SaveMeta[]> {
+  return db.saves.orderBy('updatedAt').reverse().toArray();
+}
+
+export async function writeSave(world: WorldState, name?: string, db: SoccerDB = getDb()): Promise<SaveMeta> {
+  const now = new Date().toISOString();
+  return db.transaction('rw', db.saves, db.saveSnapshots, async () => {
+    const existing = await db.saves.get(world.saveId);
+    // Deleted in another tab: writing now would bring it back.
+    if (!existing && name === undefined) throw new Error('This save was deleted');
+    const meta = describeSave(world, { name: name ?? existing?.name ?? '', createdAt: existing?.createdAt ?? now }, now);
+    await db.saves.put(meta);
+    await db.saveSnapshots.put({ saveId: world.saveId, world });
+    return meta;
+  });
+}
+
+export async function readSave(saveId: string, db: SoccerDB = getDb()): Promise<WorldState> {
+  const snapshot = await db.saveSnapshots.get(saveId);
+  if (!snapshot) throw new Error('Save not found');
+  return migrateWorld(snapshot.world);
+}
+
+export async function deleteSave(saveId: string, db: SoccerDB = getDb()): Promise<void> {
+  await db.transaction('rw', db.saves, db.saveSnapshots, db.matchLogs, async () => {
+    await db.saves.delete(saveId);
+    await db.saveSnapshots.delete(saveId);
+    await db.matchLogs.where('saveId').equals(saveId).delete();
+  });
+}
+
+export async function exportSave(saveId: string, db: SoccerDB = getDb()): Promise<string> {
+  const [meta, world] = await Promise.all([db.saves.get(saveId), readSave(saveId, db)]);
+  if (!meta) throw new Error('Save not found');
+  const file: SaveFile = { format: EXPORT_FORMAT, exportedAt: new Date().toISOString(), meta, world };
+  return JSON.stringify(file);
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+function parseSaveFile(json: string): SaveFile {
+  const invalid = new Error('That file is not a valid save');
+  let data: unknown;
+  try {
+    data = JSON.parse(json);
+  } catch {
+    throw invalid;
+  }
+  if (!isRecord(data) || data.format !== EXPORT_FORMAT || !isRecord(data.world) || !isRecord(data.meta)) throw invalid;
+  const w = data.world;
+  const maps = ['competitions', 'clubs', 'managers', 'players', 'fixtures', 'results'];
+  const lists = ['freeAgentIds', 'news', 'seasonArchives'];
+  const numbers = ['schemaVersion', 'seed', 'rngState', 'seasonNumber', 'nextIdCounter'];
+  if (
+    !maps.every((k) => isRecord(w[k])) || !lists.every((k) => Array.isArray(w[k])) ||
+    !numbers.every((k) => Number.isFinite(w[k])) || typeof w.currentDate !== 'string'
+  ) throw invalid;
+  const world = w as unknown as WorldState;
+  // Broken references would only surface later as crashes, so reject them here.
+  const ok =
+    world.managers[world.humanManagerId] !== undefined &&
+    world.competitions[world.activeCompetitionId] !== undefined &&
+    Object.values(world.clubs).every(
+      (c) => Array.isArray(c?.squadIds) && c.squadIds.every((id) => isRecord(world.players[id]?.attributes)) && isRecord(c.tactics),
+    ) &&
+    Object.values(world.fixtures).every((f) => world.clubs[f?.homeClubId] && world.clubs[f?.awayClubId]);
+  if (!ok) throw invalid;
+  return data as unknown as SaveFile;
+}
+
+/** Always imports as a new save, so an old backup can never overwrite current progress. */
+export async function importSave(json: string, db: SoccerDB = getDb()): Promise<SaveMeta> {
+  const file = parseSaveFile(json);
+  const world = migrateWorld({ ...file.world, saveId: newSaveId() });
+  return writeSave(world, String(file.meta.name || 'Imported career'), db);
+}

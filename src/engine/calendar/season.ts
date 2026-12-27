@@ -100,3 +100,22 @@ export function simToSeasonEnd(world: WorldState): void {
     advanceDay(world);
   }
 }
+
+/** Advances until the human club has a match to play today, or the season ends. Returns that fixture's ID. */
+export function simToNextHumanMatch(world: WorldState): string | null {
+  for (let guard = 0; guard <= 400; guard++) {
+    const day = advanceDay(world, { pauseForHumanMatch: true });
+    if (day.pendingHumanFixtureId !== null) return day.pendingHumanFixtureId;
+    if (day.seasonEnded) return null;
+  }
+  throw new Error('No match found');
+}
+
+/** Sims `days` calendar days, playing every match on the way. Stops early if the season ends. */
+export function simDays(world: WorldState, days: number): void {
+  const target = addDays(world.currentDate, days);
+  // The first call may only finish today's paused fixtures, so count dates rather than calls.
+  while (world.currentDate < target || scheduledOn(world, world.currentDate).length > 0) {
+    if (advanceDay(world).seasonEnded) return;
+  }
+}

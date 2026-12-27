@@ -1,0 +1,143 @@
+import 'fake-indexeddb/auto';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createWorld, SCHEMA_VERSION } from '../src/engine';
+import type { WorldState } from '../src/engine';
+import { deleteSave, exportSave, importSave, listSaves, migrateWorld, readSave, SoccerDB, writeSave } from '../src/storage';
+import { createSimApi, dispatch } from '../src/worker/handler';
+import type { SaveStore } from '../src/worker/handler';
+
+let count = 0;
+const open: SoccerDB[] = [];
+function setup() {
+  const db = new SoccerDB(`test_${++count}`);
+  open.push(db);
+  const store: SaveStore = { read: (id) => readSave(id, db), write: (w, name) => writeSave(w, name, db) };
+  return { db, store, api: createSimApi(store) };
+}
+const career = { saveId: 'save_a', seed: 31, managerName: 'Sam', clubId: 'club_08' };
+afterEach(() => { for (const db of open.splice(0)) db.close(); });
+
+describe('save slots', () => {
+  it('lists newest first, keeps the name and creation date, and deletes everything', async () => {
+    const { db } = setup();
+    const world = createWorld({ seed: 1, saveId: 'one', humanClubId: 'club_01' });
+    const first = await writeSave(world, 'First', db);
+    await writeSave({ ...world, saveId: 'two' }, 'Second', db);
+    await new Promise((r) => setTimeout(r, 5));
+    const again = await writeSave({ ...world, currentDate: '2026-09-01' }, undefined, db);
+    expect(again).toMatchObject({ name: 'First', createdAt: first.createdAt, currentDate: '2026-09-01' });
+    expect((await listSaves(db)).map((s) => s.id)).toEqual(['one', 'two']);
+
+    await db.matchLogs.put({ saveId: 'one', fixtureId: 'f', createdAt: 'x', events: [] });
+    await deleteSave('one', db);
+    expect((await listSaves(db)).map((s) => s.id)).toEqual(['two']);
+    expect(await db.matchLogs.count()).toBe(0);
+    await expect(readSave('one', db)).rejects.toThrow('not found');
+    // A tab that still has the deleted career open must not resurrect it.
+    await expect(writeSave(world, undefined, db)).rejects.toThrow('deleted');
+  });
+
+  it('exports and re-imports an identical world as a separate save', async () => {
+    const { db } = setup();
+    const world = createWorld({ seed: 2, saveId: 'one', humanClubId: 'club_01' });
+    await writeSave(world, 'Mine', db);
+    const meta = await importSave(await exportSave('one', db), db);
+    expect(meta.id).not.toBe('one');
+    expect(meta.name).toBe('Mine');
+    expect({ ...(await readSave(meta.id, db)), saveId: 'one' }).toEqual(world);
+    expect(await listSaves(db)).toHaveLength(2);
+  });
+
+  it('rejects files that are not usable saves', async () => {
+    const { db } = setup();
+    const world = createWorld({ seed: 3, saveId: 'one', humanClubId: 'club_01' });
+    await writeSave(world, 'Mine', db);
+    const good = JSON.parse(await exportSave('one', db)) as { world: WorldState };
+    const broken = structuredClone(good);
+    delete broken.world.players[broken.world.clubs['club_01']!.squadIds[0]!];
+    for (const text of ['nope', '{}', '[]', JSON.stringify({ ...good, world: {} }), JSON.stringify(broken)]) {
+      await expect(importSave(text, db)).rejects.toThrow('not a valid save');
+    }
+    const newer = { ...good, world: { ...good.world, schemaVersion: SCHEMA_VERSION + 1 } };
+    await expect(importSave(JSON.stringify(newer), db)).rejects.toThrow('newer version');
+    expect(await listSaves(db)).toHaveLength(1);
+    expect(migrateWorld(world)).toBe(world);
+  });
+});
+
+describe('simulation worker API', () => {
+  it('survives a season, a rollover and a reload unchanged', async () => {
+    const { store, api } = setup();
+    await api.createCareer(career);
+    const before = structuredClone((await api.setFormation('4-4-2')).world.clubs['club_08']!.tactics);
+    const swapped = await api.swapPlayers(before.lineupIds[9]!, before.benchIds[3]!);
+    expect(swapped.world.clubs['club_08']!.tactics.lineupIds[9]).toBe(before.benchIds[3]);
+    expect((await api.simSeason()).world.seasonPhase).toBe('OFFSEASON');
+    const { world } = await api.startNextSeason();
+    expect(world).toMatchObject({ seasonNumber: 2, seasonPhase: 'PRESEASON' });
+
+    const reloaded = await createSimApi(store).openCareer('save_a');
+    expect(reloaded.world).toEqual(world);
+  });
+
+  it('continues exactly the same after a mid-season reload', async () => {
+    const { store, api } = setup();
+    await api.createCareer(career);
+    await api.simMonth();
+    await api.simMonth();
+    const other = createSimApi(store);
+    await other.openCareer('save_a');
+    expect((await other.simSeason()).world).toEqual((await api.simSeason()).world);
+  });
+
+  it('stops at the match, plays it, and serves the full report on request', async () => {
+    const { api } = setup();
+    await api.createCareer(career);
+    const ready = await api.simToNextMatch();
+    expect(ready.world.currentDate).toBe('2026-08-15');
+    expect(Object.keys(ready.world.results)).toHaveLength(0);
+    // Asking again does not skip the waiting match.
+    expect((await api.simToNextMatch()).world.currentDate).toBe('2026-08-15');
+
+    const played = await api.simDay();
+    expect(played.world.currentDate).toBe('2026-08-15');
+    expect(Object.values(played.world.results)).toHaveLength(10);
+    expect(Object.values(played.world.results).every((r) => r.playerRatings.length === 0)).toBe(true);
+    const report = await api.getMatchReport(played.playedFixtureId!);
+    expect([report!.homeClubId, report!.awayClubId]).toContain('club_08');
+    expect(report!.playerRatings.length).toBeGreaterThanOrEqual(22);
+    expect((await api.simDay()).world.currentDate).toBe('2026-08-16');
+    await expect(api.quickSimMatch()).rejects.toThrow('no match today');
+  });
+
+  it('rejects invalid commands without changing the career', async () => {
+    const { store, api } = setup();
+    await expect(api.simDay()).rejects.toThrow('No career');
+    const { world } = await api.createCareer(career);
+    await expect(api.swapPlayers(world.clubs['club_08']!.squadIds[0]!, 'plr_nobody')).rejects.toThrow('not in this squad');
+    await expect(api.startNextSeason()).rejects.toThrow('in progress');
+    expect(await store.read('save_a')).toEqual((await api.openCareer('save_a')).world);
+    expect(await dispatch(api, { id: 9, method: 'startNextSeason', args: [] })).toMatchObject({ id: 9, ok: false });
+  });
+
+  it('reports a failed write but keeps the change', async () => {
+    const world = { current: null as WorldState | null };
+    let fail = false;
+    const api = createSimApi({
+      read: async () => world.current!,
+      write: async (w) => { if (fail) throw new Error('disk full'); world.current = structuredClone(w); },
+    });
+    await api.createCareer(career);
+    fail = true;
+    const update = await api.setDials({ mentality: 'ATTACKING' });
+    expect(update.saveError).toBe('disk full');
+    expect(update.world.clubs['club_08']!.tactics.mentality).toBe('ATTACKING');
+  });
+
+  it('previews the same clubs the career will have', async () => {
+    const { api } = setup();
+    const clubs = await api.previewClubs(career.seed);
+    const { world } = await api.createCareer(career);
+    expect(clubs.map((c) => c.name)).toEqual(Object.values(world.clubs).map((c) => c.name));
+  });
+});
