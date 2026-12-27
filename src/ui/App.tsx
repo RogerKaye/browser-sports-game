@@ -9,6 +9,7 @@ import { formatFullDate } from './lib/format';
 import { CalendarScreen } from './screens/CalendarScreen';
 import { ClubScreen } from './screens/ClubScreen';
 import { HomeScreen } from './screens/HomeScreen';
+import { LiveScreen } from './screens/LiveScreen';
 import { LeagueScreen } from './screens/LeagueScreen';
 import { MatchReportScreen } from './screens/MatchReportScreen';
 import { NewCareerScreen } from './screens/NewCareerScreen';
@@ -45,7 +46,7 @@ function Shell({ screen, children }: { screen: CareerRoute['screen']; children: 
   const busy = useApp((s) => s.pendingOp !== null);
   const navigate = useApp((s) => s.navigate);
   const action = nextAction(world);
-  const activeTab = screen === 'player' ? 'squad' : screen === 'match' ? 'calendar' : screen === 'club' ? 'league' : screen;
+  const activeTab = screen === 'player' ? 'squad' : screen === 'match' || screen === 'live' ? 'calendar' : screen === 'club' ? 'league' : screen;
   return (
     <div className="min-h-dvh lg:pl-[220px]">
       <aside className="fixed inset-y-0 left-0 hidden w-[220px] flex-col gap-1 border-r border-line bg-panel p-3 lg:flex">
@@ -97,6 +98,7 @@ function CareerScreen({ route }: { route: CareerRoute }) {
     case 'league': return <LeagueScreen />;
     case 'player': return <PlayerScreen key={route.id} playerId={route.id} />;
     case 'match': return <MatchReportScreen key={route.id} fixtureId={route.id} />;
+    case 'live': return <LiveScreen key={route.id} fixtureId={route.id} />;
     case 'club': return <ClubScreen key={route.id} clubId={route.id} />;
   }
 }
@@ -141,7 +143,7 @@ export function App() {
     <>
       {route.saveId === null ? <NewCareerScreen /> : needsLoad ? (
         <p className="py-16 text-center text-sm text-muted">Loading career…</p>
-      ) : (
+      ) : route.screen === 'live' ? <CareerScreen route={route} /> : (
         <Shell screen={route.screen}><CareerScreen route={route} /></Shell>
       )}
       <Feedback />

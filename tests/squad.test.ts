@@ -64,6 +64,7 @@ it('sims exactly the requested number of days', () => {
 it('round-trips routes through the URL hash', () => {
   for (const route of [
     { saveId: null }, { saveId: 'save_1', screen: 'league' as const }, { saveId: 'save_1', screen: 'league' as const, id: 'leaders' }, { saveId: 'save_1', screen: 'player' as const, id: 'plr_0042' },
+    { saveId: 'save_1', screen: 'live' as const, id: 'fix_1' },
   ]) expect(parseRoute(routeHash(route))).toEqual(route);
   expect(parseRoute('#/c/save_1/nonsense')).toEqual({ saveId: 'save_1', screen: 'home' });
 });

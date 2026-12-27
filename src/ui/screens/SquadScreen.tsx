@@ -1,10 +1,11 @@
 import { Info, WandSparkles } from 'lucide-react';
 import { useState } from 'react';
 import { FORMATIONS, getPositionEffectiveness, slotRating } from '../../engine';
-import type { Club, FormationId, Mentality, Player, Position, Pressing, SetPieceTakers, Tempo, Width, WorldState } from '../../engine';
+import type { Club, Player, Position, SetPieceTakers, WorldState } from '../../engine';
 import { useApp } from '../../store';
 import { myClub, squadOf, useSubTab, useWorld } from '../../store/selectors';
 import { Bar, Button, Card, PosTag, RatingBadge, Segmented, StatusBadges } from '../components/basics';
+import { TacticControls } from '../components/TacticControls';
 import { PlayerTable } from '../components/PlayerTables';
 import { fullName, money, ratingColor, shortName } from '../lib/format';
 
@@ -190,31 +191,16 @@ function MiniPitch({ club, players, selectedId, onTap }: {
   );
 }
 
-const FORMATION_OPTIONS = (Object.keys(FORMATIONS) as FormationId[]).map((f) => ({ value: f, label: f }));
-const MENTALITIES: Array<{ value: Mentality; label: string }> = [
-  { value: 'PARK_THE_BUS', label: 'Park bus' }, { value: 'DEFENSIVE', label: 'Def' }, { value: 'BALANCED', label: 'Bal' },
-  { value: 'ATTACKING', label: 'Att' }, { value: 'ALL_OUT_ATTACK', label: 'All out' },
-];
-const PRESSING: Array<{ value: Pressing; label: string }> = [{ value: 'LOW', label: 'Low' }, { value: 'MEDIUM', label: 'Medium' }, { value: 'HIGH', label: 'High' }];
-const TEMPO: Array<{ value: Tempo; label: string }> = [{ value: 'SLOW', label: 'Slow' }, { value: 'NORMAL', label: 'Normal' }, { value: 'FAST', label: 'Fast' }];
-const WIDTH: Array<{ value: Width; label: string }> = [{ value: 'NARROW', label: 'Narrow' }, { value: 'NORMAL', label: 'Normal' }, { value: 'WIDE', label: 'Wide' }];
 const TAKERS: Array<[keyof SetPieceTakers, string]> = [['penaltyTakerId', 'Penalties'], ['freeKickTakerId', 'Free kicks'], ['cornerTakerId', 'Corners']];
 
 function TacticsPanel({ club, starters, busy }: { club: Club; starters: Player[]; busy: boolean }) {
   const { setFormation, setDials, setTaker } = useApp.getState();
   const t = club.tactics;
   const bySetPieces = starters.slice().sort((a, b) => b.attributes.setPieces - a.attributes.setPieces);
-  const dial = (label: string, control: React.ReactNode) => (
-    <div><p className="mb-1 text-sm text-muted">{label}</p>{control}</div>
-  );
   return (
     <Card title="Tactics">
       <div className="space-y-3">
-        {dial('Formation', <Segmented wrap label="Formation" options={FORMATION_OPTIONS} value={t.formation} disabled={busy} onChange={(f) => void setFormation(f)} />)}
-        {dial('Mentality', <Segmented label="Mentality" options={MENTALITIES} value={t.mentality} disabled={busy} onChange={(mentality) => void setDials({ mentality })} />)}
-        {dial('Pressing', <Segmented label="Pressing" options={PRESSING} value={t.pressing} disabled={busy} onChange={(pressing) => void setDials({ pressing })} />)}
-        {dial('Tempo', <Segmented label="Tempo" options={TEMPO} value={t.tempo} disabled={busy} onChange={(tempo) => void setDials({ tempo })} />)}
-        {dial('Width', <Segmented label="Width" options={WIDTH} value={t.width} disabled={busy} onChange={(width) => void setDials({ width })} />)}
+        <TacticControls tactics={t} disabled={busy} onFormation={(v) => void setFormation(v)} onDials={(v) => void setDials(v)} />
         {TAKERS.map(([role, label]) => (
           <label key={role} className="flex items-center gap-3 text-sm">
             <span className="w-20 shrink-0 text-muted">{label}</span>

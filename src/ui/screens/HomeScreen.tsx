@@ -36,6 +36,7 @@ function PrimaryAction({ world }: { world: WorldState }) {
 }
 
 function NextMatch({ world }: { world: WorldState }) {
+  const busy = useApp((s) => s.pendingOp !== null);
   const club = myClub(world);
   const fixture = nextFixture(world, club.id);
   if (!fixture) {
@@ -71,6 +72,9 @@ function NextMatch({ world }: { world: WorldState }) {
         </dl>
       )}
       <PrimaryAction world={world} />
+      {fixture.date === world.currentDate && (
+        <Button className="mt-2 w-full" disabled={busy} onClick={() => void useApp.getState().quickSimMatch()}>Quick Sim</Button>
+      )}
     </Card>
   );
 }

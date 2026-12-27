@@ -7,7 +7,7 @@ export interface SaveSnapshot {
   world: WorldState;
 }
 
-/** Watched matches only (written from M3 on). */
+/** Every event of a match that was watched live. */
 export interface MatchLog {
   saveId: string;
   fixtureId: string;

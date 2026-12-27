@@ -1,8 +1,8 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createWorld, SCHEMA_VERSION } from '../src/engine';
-import type { WorldState } from '../src/engine';
-import { deleteSave, exportSave, importSave, listSaves, migrateWorld, readSave, SoccerDB, writeSave } from '../src/storage';
+import type { MatchEvent, WorldState } from '../src/engine';
+import { deleteSave, exportSave, importSave, listSaves, migrateWorld, readSave, readMatchLog, SoccerDB, writeMatchLog, writeSave } from '../src/storage';
 import { createSimApi, dispatch } from '../src/worker/handler';
 import type { SaveStore } from '../src/worker/handler';
 
@@ -11,7 +11,9 @@ const open: SoccerDB[] = [];
 function setup() {
   const db = new SoccerDB(`test_${++count}`);
   open.push(db);
-  const store: SaveStore = { read: (id) => readSave(id, db), write: (w, name) => writeSave(w, name, db) };
+  const store: SaveStore = { read: (id) => readSave(id, db), write: (w, name) => writeSave(w, name, db),
+    writeMatchLog: (id, fixtureId, events) => writeMatchLog(id, fixtureId, events, db),
+  };
   return { db, store, api: createSimApi(store) };
 }
 const career = { saveId: 'save_a', seed: 31, managerName: 'Sam', clubId: 'club_08' };
@@ -46,6 +48,19 @@ describe('save slots', () => {
     expect(meta.name).toBe('Mine');
     expect({ ...(await readSave(meta.id, db)), saveId: 'one' }).toEqual(world);
     expect(await listSaves(db)).toHaveLength(2);
+  });
+
+  it('keeps the 30 newest match logs of each save', async () => {
+    const { db } = setup();
+    const event = { id: 1, type: 'KICKOFF' } as MatchEvent;
+    const at = (i: number): Date => new Date(Date.UTC(2026, 0, 1, 0, i));
+    await writeMatchLog('other', 'f0', [event], db, at(0));
+    for (let i = 0; i < 33; i++) await writeMatchLog('one', `f${i}`, [{ ...event, id: i }], db, at(i));
+    expect(await db.matchLogs.where('saveId').equals('one').count()).toBe(30);
+    expect(await readMatchLog('one', 'f2', db)).toBeNull();
+    expect(await readMatchLog('one', 'f3', db)).toEqual([{ ...event, id: 3 }]);
+    expect(await readMatchLog('one', 'f32', db)).toEqual([{ ...event, id: 32 }]);
+    expect(await readMatchLog('other', 'f0', db)).toEqual([event]);
   });
 
   it('rejects files that are not usable saves', async () => {
@@ -126,6 +141,7 @@ describe('simulation worker API', () => {
     const api = createSimApi({
       read: async () => world.current!,
       write: async (w) => { if (fail) throw new Error('disk full'); world.current = structuredClone(w); },
+      writeMatchLog: async () => undefined,
     });
     await api.createCareer(career);
     fail = true;

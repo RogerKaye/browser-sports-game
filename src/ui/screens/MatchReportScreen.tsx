@@ -24,7 +24,7 @@ export function MatchReportScreen({ fixtureId }: { fixtureId: string }) {
   );
 }
 
-function Report({ world, report: r }: { world: WorldState; report: MatchResult }) {
+export function Report({ world, report: r, linked = true }: { world: WorldState; report: MatchResult; linked?: boolean }) {
   const home = world.clubs[r.homeClubId]!;
   const away = world.clubs[r.awayClubId]!;
   const [shown, setShown] = useState(myClub(world).id === away.id ? away.id : home.id);
@@ -59,14 +59,14 @@ function Report({ world, report: r }: { world: WorldState; report: MatchResult }
         <TeamStats home={r.stats.home} away={r.stats.away} />
         <div className="min-w-0 space-y-3">
           <Segmented label="Team ratings" value={shown} onChange={setShown} options={[home, away].map((c) => ({ value: c.id, label: c.name }))} />
-          <Ratings rows={r.playerRatings.filter((p) => p.clubId === shown)} name={name} />
+          <Ratings rows={r.playerRatings.filter((p) => p.clubId === shown)} name={name} linked={linked} />
         </div>
       </div>
     </>
   );
 }
 
-function TeamStats({ home, away }: { home: MatchTeamStats; away: MatchTeamStats }) {
+export function TeamStats({ home, away }: { home: MatchTeamStats; away: MatchTeamStats }) {
   const possession = Math.round((100 * home.possessionTicks) / Math.max(1, home.possessionTicks + away.possessionTicks));
   const accuracy = (s: MatchTeamStats): number => Math.round((100 * s.passesCompleted) / Math.max(1, s.passesAttempted));
   const rows: Array<[string, number, number, string?]> = [
@@ -95,7 +95,8 @@ function TeamStats({ home, away }: { home: MatchTeamStats; away: MatchTeamStats 
   );
 }
 
-function Ratings({ rows, name }: { rows: MatchPlayerRating[]; name: (id: string) => string }) {
+/** Rows open the player's profile unless `linked` is off, as during a live match, where leaving would end it. */
+export function Ratings({ rows, name, linked = true }: { rows: MatchPlayerRating[]; name: (id: string) => string; linked?: boolean }) {
   const go = useApp((s) => s.go);
   return (
     <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-panel">
@@ -106,7 +107,7 @@ function Ratings({ rows, name }: { rows: MatchPlayerRating[]; name: (id: string)
         ].filter(Boolean).join(' · ');
         return (
           <li key={p.playerId}>
-            <button type="button" onClick={() => go({ screen: 'player', id: p.playerId })} className="flex min-h-12 w-full items-center gap-3 px-3 text-left text-sm hover:bg-raised">
+            <button type="button" disabled={!linked} onClick={() => go({ screen: 'player', id: p.playerId })} className="flex min-h-12 w-full items-center gap-3 px-3 text-left text-sm enabled:hover:bg-raised">
               <PosTag position={p.positionPlayed} />
               <span className="min-w-0 flex-1"><span className="block truncate">{name(p.playerId)}</span>{notes && <span className="block truncate text-xs text-muted">{notes}</span>}</span>
               <span className="font-bold tabular-nums" style={{ color: matchRatingColor(p.rating) }}>{p.rating.toFixed(1)}</span>

@@ -1,4 +1,4 @@
-import type { SaveMeta, WorldState } from '../engine';
+import type { MatchEvent, SaveMeta, WorldState } from '../engine';
 import { getDb } from './db';
 import type { SoccerDB } from './db';
 import { migrateWorld } from './migrations';
@@ -61,6 +61,25 @@ export async function deleteSave(saveId: string, db: SoccerDB = getDb()): Promis
     await db.saveSnapshots.delete(saveId);
     await db.matchLogs.where('saveId').equals(saveId).delete();
   });
+}
+
+export const MAX_MATCH_LOGS = 30;
+
+/** Stores a watched match and drops the oldest ones beyond `MAX_MATCH_LOGS` for that save. */
+export async function writeMatchLog(
+  saveId: string, fixtureId: string, events: MatchEvent[], db: SoccerDB = getDb(), now: Date = new Date(),
+): Promise<void> {
+  await db.transaction('rw', db.matchLogs, async () => {
+    await db.matchLogs.put({ saveId, fixtureId, createdAt: now.toISOString(), events });
+    const logs = await db.matchLogs.where('saveId').equals(saveId).sortBy('createdAt');
+    const excess = logs.slice(0, Math.max(0, logs.length - MAX_MATCH_LOGS));
+    await db.matchLogs.bulkDelete(excess.map((l): [string, string] => [l.saveId, l.fixtureId]));
+  });
+}
+
+/** The events of a watched match, or null if it was simmed or its log has been dropped. */
+export async function readMatchLog(saveId: string, fixtureId: string, db: SoccerDB = getDb()): Promise<MatchEvent[] | null> {
+  return (await db.matchLogs.get([saveId, fixtureId]))?.events ?? null;
 }
 
 export async function exportSave(saveId: string, db: SoccerDB = getDb()): Promise<string> {

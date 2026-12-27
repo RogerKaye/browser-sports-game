@@ -30,7 +30,7 @@ export const nextFixture = (world: WorldState, clubId: string): Fixture | undefi
 export interface NextAction {
   label: string;
   short: string;
-  run(): Promise<void>;
+  run(): Promise<void> | void;
 }
 
 /** The one obvious thing to do next, shared by the header and the home screen. */
@@ -42,7 +42,7 @@ export function nextAction(world: WorldState): NextAction {
   const next = nextFixture(world, myClub(world).id);
   if (!next) return { label: 'Finish Season', short: 'Finish', run: app.simSeason };
   return next.date === world.currentDate
-    ? { label: 'Quick Sim Match', short: 'Play', run: app.quickSimMatch }
+    ? { label: 'Play Live Match', short: 'Play', run: () => app.go({ screen: 'live', id: next.id }) }
     : { label: 'Sim to Next Match', short: 'Next', run: app.simToNextMatch };
 }
 

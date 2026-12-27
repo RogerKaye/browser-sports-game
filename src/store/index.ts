@@ -45,6 +45,8 @@ interface AppState {
   simMonth(): Promise<void>;
   simSeason(): Promise<void>;
   startNextSeason(): Promise<void>;
+  /** Takes over the world a live match has just stored. */
+  acceptLive(update: WorldUpdate): void;
   setDials(dials: TacticalDials): Promise<void>;
   setFormation(formation: FormationId): Promise<void>;
   setTaker(role: keyof SetPieceTakers, playerId: string): Promise<void>;
@@ -162,6 +164,7 @@ export const useApp = create<AppState>()((set, get) => {
     simMonth: () => command('Simulating month', () => sim.call('simMonth')),
     simSeason: () => command('Simulating season', () => sim.call('simSeason')),
     startNextSeason: () => command('Starting new season', () => sim.call('startNextSeason')),
+    acceptLive: accept,
     setDials: (dials) => command('Updating tactics', () => sim.call('setDials', dials)),
     setFormation: (formation) => command('Changing formation', () => sim.call('setFormation', formation)),
     setTaker: (role, playerId) => command('Updating takers', () => sim.call('setTaker', role, playerId)),

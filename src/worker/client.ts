@@ -1,6 +1,6 @@
-import { readSave, writeSave } from '../storage';
 import { createSimApi, dispatch } from './handler';
 import type { SimApi, SimMethod, SimRequest, SimResponse } from './handler';
+import { browserStore } from './store';
 
 type Send = (request: SimRequest) => void;
 
@@ -34,7 +34,7 @@ export class SimClient {
   }
 
   private connectInline(): Send {
-    const api = createSimApi({ read: (id) => readSave(id), write: (world, name) => writeSave(world, name) });
+    const api = createSimApi(browserStore);
     // Copy like postMessage would, so the UI never holds objects the engine is about to change.
     return (request) => void dispatch(api, request).then((r) => this.settle(structuredClone(r)));
   }
