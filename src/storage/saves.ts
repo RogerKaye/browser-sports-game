@@ -1,6 +1,6 @@
 import type { MatchEvent, SaveMeta, WorldState } from '../engine';
 import { getDb } from './db';
-import type { SoccerDB } from './db';
+import type { LiveJournal, SoccerDB } from './db';
 import { migrateWorld } from './migrations';
 
 const EXPORT_FORMAT = 'browser-soccer-manager-save';
@@ -38,13 +38,15 @@ export async function listSaves(db: SoccerDB = getDb()): Promise<SaveMeta[]> {
 
 export async function writeSave(world: WorldState, name?: string, db: SoccerDB = getDb()): Promise<SaveMeta> {
   const now = new Date().toISOString();
-  return db.transaction('rw', db.saves, db.saveSnapshots, async () => {
+  return db.transaction('rw', db.saves, db.saveSnapshots, db.liveMatches, async () => {
     const existing = await db.saves.get(world.saveId);
     // Deleted in another tab: writing now would bring it back.
     if (!existing && name === undefined) throw new Error('This save was deleted');
     const meta = describeSave(world, { name: name ?? existing?.name ?? '', createdAt: existing?.createdAt ?? now }, now);
     await db.saves.put(meta);
     await db.saveSnapshots.put({ saveId: world.saveId, world });
+    // The world only moves on once a live match is over, so its journal ends in the same write.
+    await db.liveMatches.delete(world.saveId);
     return meta;
   });
 }
@@ -56,11 +58,21 @@ export async function readSave(saveId: string, db: SoccerDB = getDb()): Promise<
 }
 
 export async function deleteSave(saveId: string, db: SoccerDB = getDb()): Promise<void> {
-  await db.transaction('rw', db.saves, db.saveSnapshots, db.matchLogs, async () => {
+  await db.transaction('rw', db.saves, db.saveSnapshots, db.matchLogs, db.liveMatches, async () => {
     await db.saves.delete(saveId);
     await db.saveSnapshots.delete(saveId);
+    await db.liveMatches.delete(saveId);
     await db.matchLogs.where('saveId').equals(saveId).delete();
   });
+}
+
+export async function writeLive(saveId: string, journal: LiveJournal, db: SoccerDB = getDb()): Promise<void> {
+  await db.liveMatches.put({ saveId, ...journal });
+}
+
+/** The match that was being watched when the game was last closed, if any. */
+export async function readLive(saveId: string, db: SoccerDB = getDb()): Promise<LiveJournal | null> {
+  return (await db.liveMatches.get(saveId)) ?? null;
 }
 
 export const MAX_MATCH_LOGS = 30;

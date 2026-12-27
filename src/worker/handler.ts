@@ -3,8 +3,9 @@ import {
   simDays, simToNextHumanMatch, simToSeasonEnd, swapPlayers,
 } from '../engine';
 import type {
-  FormationId, MatchEvent, MatchResult, MatchSession, MatchStepResult, SetPieceTakers, TacticalDials, Tactics, TacticsPatch, WorldState,
+  FormationId, MatchEvent, MatchResult, MatchSession, MatchStepResult, SetPieceTakers, TacticalDials, TacticsPatch, WorldState,
 } from '../engine';
+import type { LiveJournal } from '../storage';
 
 export interface ClubPreview {
   id: string;
@@ -34,7 +35,10 @@ export interface WorldUpdate {
 /** Where careers are kept; injected so tests can run without a browser. */
 export interface SaveStore {
   read(saveId: string): Promise<WorldState>;
+  /** Also ends the save's live journal. */
   write(world: WorldState, name?: string): Promise<unknown>;
+  readLive(saveId: string): Promise<LiveJournal | null>;
+  writeLive(saveId: string, journal: LiveJournal): Promise<unknown>;
   writeMatchLog(saveId: string, fixtureId: string, events: MatchEvent[]): Promise<unknown>;
 }
 
@@ -52,12 +56,10 @@ export interface LiveChange {
 }
 
 interface LiveMatch {
-  fixtureId: string;
   side: 'HOME' | 'AWAY';
   session: MatchSession;
   events: MatchEvent[];
-  /** Opening a match re-picks both lineups; these undo that if it is abandoned. */
-  tacticsBefore: Array<[clubId: string, tactics: Tactics]>;
+  journal: LiveJournal;
 }
 
 export interface NewCareer {
@@ -110,13 +112,17 @@ export function createSimApi(store: SaveStore) {
     return active;
   };
 
-  /** Drops the live match and leaves its fixture unplayed. */
-  const abandon = (): void => {
-    for (const [clubId, tactics] of live?.tacticsBefore ?? []) {
-      const club = active?.clubs[clubId];
-      if (club) club.tactics = tactics;
-    }
-    live = null;
+  const openLive = (world: WorldState, fixtureId: string): LiveMatch => {
+    const clubId = humanClubId(world);
+    const fixture = world.fixtures[fixtureId];
+    if (clubId === null || !fixture || pendingMatch(world, clubId) !== fixtureId) throw new Error('This match cannot be played now');
+    const session = openMatch(world, fixtureId, { recordEvents: true, humanControls: true });
+    return { session, side: fixture.homeClubId === clubId ? 'HOME' : 'AWAY', events: [], journal: { fixtureId, steps: 0, changes: [] } };
+  };
+
+  /** Without a journal the match can still be played; it just would not survive a reload. */
+  const keepJournal = async (match: LiveMatch): Promise<void> => {
+    await store.writeLive(requireWorld().saveId, match.journal).catch(() => undefined);
   };
 
   const requireLive = (): LiveMatch => {
@@ -136,7 +142,11 @@ export function createSimApi(store: SaveStore) {
   /** Records a step and, at full time, commits the result, plays the rest of the matchday and saves. */
   const settleStep = async (match: LiveMatch, step: MatchStepResult): Promise<LiveUpdate> => {
     match.events.push(...step.events);
-    if (!step.done || !step.result) return { step, update: null };
+    match.journal.steps++;
+    if (!step.done || !step.result) {
+      await keepJournal(match);
+      return { step, update: null };
+    }
     const world = requireWorld();
     live = null;
     try {
@@ -148,19 +158,55 @@ export function createSimApi(store: SaveStore) {
     }
     let saveError = await saveWorld(world);
     if (saveError === null) {
-      await store.writeMatchLog(world.saveId, match.fixtureId, match.events).catch((e: unknown) => {
+      await store.writeMatchLog(world.saveId, match.journal.fixtureId, match.events).catch((e: unknown) => {
         saveError = `match log: ${message(e)}`;
       });
     }
-    return { step, update: { world: toClient(world), saveError, playedFixtureId: match.fixtureId } };
+    return { step, update: { world: toClient(world), saveError, playedFixtureId: match.journal.fixtureId } };
+  };
+
+  /** Plays the rest of the match in one go. */
+  const playOut = (match: LiveMatch): Promise<LiveUpdate> => {
+    const events: MatchEvent[] = [];
+    let step: MatchStepResult;
+    do {
+      step = match.session.step();
+      events.push(...step.events);
+    } while (!step.done);
+    return settleStep(match, { ...step, events });
+  };
+
+  /** The user has left: the assistant takes over and the result counts. */
+  const leave = async (): Promise<WorldUpdate | null> => {
+    if (!live) return null;
+    live.session.handOver(live.side);
+    return (await playOut(live)).update;
+  };
+
+  /** Rebuilds the match the user was watching when the game was closed, and has the assistant finish it. */
+  const finishInterrupted = async (world: WorldState): Promise<WorldUpdate | null> => {
+    const journal = await store.readLive(world.saveId).catch(() => null);
+    const clubId = humanClubId(world);
+    if (!journal || clubId === null || pendingMatch(world, clubId) !== journal.fixtureId) return null;
+    const match = openLive(world, journal.fixtureId);
+    for (let step = 0; step <= journal.steps; step++) {
+      for (const change of journal.changes.filter((c) => c.step === step)) {
+        if ('tactics' in change) match.session.applyTactics(match.side, change.tactics);
+        else match.session.substitute(match.side, change.outId, change.inId);
+      }
+      if (step < journal.steps) match.events.push(...match.session.step().events);
+    }
+    match.journal = journal;
+    live = match;
+    return leave();
   };
 
   const mutate = (change: (world: WorldState, clubId: string) => string | null | void): Promise<WorldUpdate> =>
     enqueue(async () => {
+      await leave();
       const world = requireWorld();
       const clubId = humanClubId(world);
       if (clubId === null) throw new Error('You are not managing a club');
-      abandon();
       let playedFixtureId: string | null;
       try {
         playedFixtureId = change(world, clubId) ?? null;
@@ -195,10 +241,19 @@ export function createSimApi(store: SaveStore) {
         return { world: toClient(world), saveError: null, playedFixtureId: null };
       }),
 
+    /** `playedFixtureId` is set if a match was left unfinished when the game was last closed; it has now been played. */
     openCareer: (saveId: string): Promise<WorldUpdate> =>
       enqueue(async () => {
         live = null;
         active = await store.read(saveId);
+        try {
+          const finished = await finishInterrupted(active);
+          if (finished) return finished;
+        } catch {
+          // A match that cannot be rebuilt must not lock the career: start from the stored state.
+          live = null;
+          active = await store.read(saveId);
+        }
         return { world: toClient(active), saveError: null, playedFixtureId: null };
       }),
 
@@ -225,15 +280,10 @@ export function createSimApi(store: SaveStore) {
     /** Opens today's match to be stepped through; one at a time. */
     startLiveMatch: (fixtureId: string): Promise<LiveUpdate> =>
       enqueue(async () => {
-        const world = requireWorld();
-        abandon();
-        const clubId = humanClubId(world);
-        const fixture = world.fixtures[fixtureId];
-        if (clubId === null || !fixture || pendingMatch(world, clubId) !== fixtureId) throw new Error('This match cannot be played now');
-        const tacticsBefore = [fixture.homeClubId, fixture.awayClubId].map((id): [string, Tactics] => [id, structuredClone(world.clubs[id]!.tactics)]);
-        const session = openMatch(world, fixtureId, { recordEvents: true, humanControls: true });
-        live = { fixtureId, session, side: fixture.homeClubId === clubId ? 'HOME' : 'AWAY', events: [], tacticsBefore };
-        return { step: session.getSnapshot(), update: null };
+        await leave();
+        live = openLive(requireWorld(), fixtureId);
+        await keepJournal(live);
+        return { step: live.session.getSnapshot(), update: null };
       }),
     stepLiveMatch: (): Promise<LiveUpdate> =>
       enqueue(async () => {
@@ -242,29 +292,29 @@ export function createSimApi(store: SaveStore) {
       }),
     /** Plays the rest at once; the returned step carries all remaining events. */
     finishLiveMatch: (): Promise<LiveUpdate> =>
-      enqueue(async () => {
-        const match = requireLive();
-        const events: MatchEvent[] = [];
-        let step: MatchStepResult;
-        do {
-          step = match.session.step();
-          events.push(...step.events);
-        } while (!step.done);
-        return settleStep(match, { ...step, events });
-      }),
+      enqueue(async () => playOut(requireLive())),
     applyLiveTactics: (patch: TacticsPatch): Promise<LiveChange> =>
       enqueue(async () => {
-        const { session, side } = requireLive();
+        const match = requireLive();
+        const { session, side, journal } = match;
         session.applyTactics(side, patch);
+        journal.changes.push({ step: journal.steps, tactics: patch });
+        await keepJournal(match);
         return { ok: true, step: { ...session.getSnapshot(), events: [] } };
       }),
     substituteLive: (playerOutId: string, playerInId: string): Promise<LiveChange> =>
       enqueue(async () => {
-        const { session, side } = requireLive();
+        const match = requireLive();
+        const { session, side, journal } = match;
         const outcome = session.substitute(side, playerOutId, playerInId);
+        if (outcome.ok) {
+          journal.changes.push({ step: journal.steps, outId: playerOutId, inId: playerInId });
+          await keepJournal(match);
+        }
         return { ...outcome, step: { ...session.getSnapshot(), events: [] } };
       }),
-    abandonLiveMatch: (): Promise<void> => enqueue(async () => abandon()),
+    /** The assistant finishes the match and the result counts. Null if no match is in progress. */
+    leaveLiveMatch: (): Promise<WorldUpdate | null> => enqueue(leave),
 
     getMatchReport: (fixtureId: string): Promise<MatchResult | null> =>
       enqueue(async () => {

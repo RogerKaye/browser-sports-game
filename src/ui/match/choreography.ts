@@ -78,6 +78,16 @@ const replaceId = (shapes: Shapes, from: string, to: string | null): Shapes => {
   return { HOME: swap(shapes.HOME), AWAY: swap(shapes.AWAY) };
 };
 
+/** Who is on the pitch once these events have happened. */
+export function applyShapeEvents(shapes: Shapes, events: readonly MatchEvent[]): Shapes {
+  let next = shapes;
+  for (const { type, primaryPlayerId: p, secondaryPlayerId: q } of events) {
+    if (type === 'SUBSTITUTION' && p && q) next = replaceId(next, q, p);
+    else if (type === 'RED_CARD' && p) next = replaceId(next, p, null);
+  }
+  return next;
+}
+
 // ------------------------------------------------------------------ team shape
 
 type Phase = 'OPEN' | 'KICKOFF' | 'SET_PIECE' | 'PENALTY';

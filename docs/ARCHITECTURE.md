@@ -100,13 +100,14 @@ Even though V1 generates **one 20-team league**, these structural rules ensure V
 
 ## Persistence Schema (Dexie.js)
 
-Database name: `SoccerGMDB`, starting at version `1`:
+Database name: `SoccerGMDB`, currently at version `2`:
 
 | Table | Primary Key & Indexes | Contents |
 | :--- | :--- | :--- |
 | `saves` | `id`, `updatedAt` | Lightweight `SaveMeta` list for instant home screen load (save name, club name, manager name, season, day, version). |
 | `saveSnapshots` | `saveId` | Serialized `WorldState` (using plain objects/arrays only — no `Map`/`Set` or class instances). |
 | `matchLogs` | `[saveId+fixtureId]`, `saveId`, `createdAt` | Full `MatchEvent[]` + commentary replay data for watched matches only. |
+| `liveMatches` | `saveId` | Journal of a live match in progress: possessions played and the user's changes. Deleted by the next world save. |
 
 ### Serialization Rules
 - Keep `WorldState` strictly JSON-serializable (`Record<string, T>` instead of `Map`, arrays instead of `Set`).
@@ -123,7 +124,8 @@ While a live match is in progress:
 - The **UI** receives immutable `MatchStepPayload` snapshots (`state`, `events`, `stats`, `ratings`) and plays back their animation keyframes on Canvas at `1×`, `4×`, `8×`, or `Key Highlights` speed.
 - Changing tactics or making a substitution during playback sends a command to `MatchSession`, taking effect immediately on the **very next possession**.
 - On full-time, the worker commits the `MatchResult` to `WorldState`, simulates the rest of that matchday's AI fixtures, writes the updated snapshot to `saveSnapshots`, and optionally writes the watched `MatchEvent[]` into `matchLogs`.
-- If the user closes their phone mid-match, the match is not corrupted — on reload, the fixture simply remains unplayed on the current matchday (V1 simplicity; mid-match autosave can be added later if desired).
+- If the user leaves the match, `handOver()` gives their side to the AI manager, the match is played out and the result counts.
+- If the user closes or reloads the page mid-match, opening the career again rebuilds the match from its `liveMatches` journal up to the last possession played, then finishes it the same way.
 
 ---
 

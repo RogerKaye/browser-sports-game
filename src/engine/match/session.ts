@@ -58,6 +58,8 @@ export interface MatchSession {
   step(): MatchStepResult;
   applyTactics(side: Side, patch: TacticsPatch): void;
   substitute(side: Side, playerOutId: string, playerInId: string): { ok: boolean; error?: string };
+  /** Lets the AI manager run a side from the next possession, e.g. when the human leaves. */
+  handOver(side: Side): void;
   getSnapshot(): MatchStepResult;
   runToCompletion(): MatchResult;
   /** Injuries suffered so far. `MatchResult` has no field for them, so the calendar reads them here. */
@@ -345,6 +347,14 @@ class MatchSim implements MatchSession {
     if (!incoming) return { ok: false, error: 'Replacement is not available on the bench' };
     this.swapIn(t, out, incoming);
     return { ok: true };
+  }
+
+  handOver(side: Side): void {
+    const t = this.team(side);
+    if (t.isAi) return;
+    t.isAi = true;
+    // Of the substitution windows already gone by, only the latest is still worth using.
+    t.aiChecks = Math.max(0, AI_SUB_MINUTES.filter((m) => m <= this.clock).length - 1);
   }
 
   getSnapshot(): MatchStepResult {

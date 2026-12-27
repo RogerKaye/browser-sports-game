@@ -1,6 +1,6 @@
 import type { MatchEvent, MatchStepResult, TacticsPatch } from '../../engine';
 import type { LiveChange, LiveUpdate, WorldUpdate } from '../../worker/handler';
-import { buildClip, buildSkip, finalPose, highlightWindow, kickoffPose, replaceInClip, sampleClip, shapesOf, syncPose } from './choreography';
+import { applyShapeEvents, buildClip, buildSkip, finalPose, highlightWindow, kickoffPose, replaceInClip, sampleClip, shapesOf, syncPose } from './choreography';
 import type { Banner, Clip, Pose, Scene, Shapes } from './choreography';
 
 export type Speed = 1 | 4 | 8 | 'HIGHLIGHTS';
@@ -48,6 +48,8 @@ export class LiveMatchPlayer {
   private cue = 0;
   private busy = false;
   private closed = false;
+  /** Skip was asked for while a request was running; it follows as soon as that is done. */
+  private pendingSkip = false;
 
   constructor(private readonly api: LiveApi, private readonly onWorld: (update: WorldUpdate) => void) {
     void this.guard(async () => {
@@ -117,7 +119,12 @@ export class LiveMatchPlayer {
 
   /** Jumps to the final whistle. */
   async skipToEnd(): Promise<void> {
-    if (this.busy || this.closed || !this.latest || this.view.status === 'FINISHED') return;
+    if (this.closed || this.view.status === 'FINISHED' || this.view.status === 'FAILED') return;
+    if (this.busy) {
+      this.pendingSkip = true;
+      return;
+    }
+    if (!this.latest) return;
     if (!this.latest.done) {
       await this.guard(async () => {
         const { step, update } = await this.api.finish();
@@ -154,6 +161,10 @@ export class LiveMatchPlayer {
       this.set({ status: 'FAILED', error: e instanceof Error ? e.message : String(e) });
     } finally {
       this.busy = false;
+      if (this.pendingSkip) {
+        this.pendingSkip = false;
+        void this.skipToEnd();
+      }
     }
   }
 
@@ -174,10 +185,12 @@ export class LiveMatchPlayer {
       } else if (!window) {
         this.clips = [{ clip: buildSkip(step.events, this.pose, before, after), highlight: true }];
       } else {
-        const lead = buildSkip(window.skipped, this.pose, before, before);
-        const shown = buildClip(window.shown, finalPose(lead), before, after);
-        const tail = buildSkip(window.rest, finalPose(shown), after, after);
-        this.clips = [lead, shown, tail].map((clip) => ({ clip, highlight: true }));
+        // A change made just before the highlight must already show in it.
+        const mid = applyShapeEvents(before, window.skipped);
+        const lead = window.skipped.length > 0 ? buildSkip(window.skipped, this.pose, before, mid) : null;
+        const shown = buildClip(window.shown, lead ? finalPose(lead) : this.pose, mid, after);
+        const tail = window.rest.length > 0 ? buildSkip(window.rest, finalPose(shown), after, after) : null;
+        this.clips = [lead, shown, tail].filter((clip) => clip !== null).map((clip) => ({ clip, highlight: true }));
       }
       this.shapes = after;
     });

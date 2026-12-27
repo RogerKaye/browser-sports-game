@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { advanceDay, commitMatch, createWorld, openMatch, simToNextHumanMatch } from '../src/engine';
 import type { MatchEvent, MatchStepResult, WorldState } from '../src/engine';
-import { buildClip, distance, finalPose, highlightWindow, kickoffPose, sampleClip, shapesOf } from '../src/ui/match/choreography';
+import { applyShapeEvents, buildClip, distance, finalPose, highlightWindow, kickoffPose, sampleClip, shapesOf } from '../src/ui/match/choreography';
 import type { Clip } from '../src/ui/match/choreography';
 import { LiveMatchPlayer } from '../src/ui/match/playback';
 import type { Speed } from '../src/ui/match/playback';
 import { createSimApi } from '../src/worker/handler';
+import type { LiveJournal } from '../src/storage';
 import type { SaveStore, WorldUpdate } from '../src/worker/handler';
 
 function playable(seed: number, clubId = 'club_08'): { world: WorldState; fixtureId: string } {
@@ -97,13 +98,15 @@ describe('choreography', () => {
 
 function liveSetup(seed: number) {
   const { world, fixtureId } = playable(seed);
-  const disk = { world, log: null as MatchEvent[] | null };
+  const disk = { world, log: null as MatchEvent[] | null, live: null as LiveJournal | null };
   const store: SaveStore = {
     read: async () => structuredClone(disk.world),
-    write: async (w) => { disk.world = structuredClone(w); },
+    write: async (w) => { disk.world = structuredClone(w); disk.live = null; },
+    readLive: async () => structuredClone(disk.live),
+    writeLive: async (_, journal) => { disk.live = structuredClone(journal); },
     writeMatchLog: async (_, __, events) => { disk.log = structuredClone(events); },
   };
-  return { api: createSimApi(store), fixtureId, disk };
+  return { api: createSimApi(store), store, fixtureId, disk };
 }
 
 describe('live match API', () => {
@@ -127,20 +130,66 @@ describe('live match API', () => {
     await expect(api.startLiveMatch(fixtureId)).rejects.toThrow('cannot be played');
   });
 
-  it('leaves no trace when abandoned, whether directly or by another command', async () => {
-    const { api, fixtureId, disk } = liveSetup(6);
+  it('has the assistant finish a match the user leaves', async () => {
+    const { api, fixtureId, disk } = liveSetup(9);
     await api.openCareer('live');
-    const before = structuredClone(disk.world);
     await api.startLiveMatch(fixtureId);
     for (let i = 0; i < 20; i++) await api.stepLiveMatch();
-    await api.applyLiveTactics({ mentality: 'ALL_OUT_ATTACK', formation: '3-5-2' });
-    await api.abandonLiveMatch();
-    expect((await api.setDials({})).world).toEqual(before);
+    await api.applyLiveTactics({ mentality: 'ALL_OUT_ATTACK' });
+    const left = (await api.leaveLiveMatch())!;
+    expect(left).toMatchObject({ playedFixtureId: fixtureId, saveError: null });
+    expect(disk.world.fixtures[fixtureId]!.status).toBe('COMPLETED');
+    expect(Object.keys(disk.world.results)).toHaveLength(10);
+    // Unlike a user who never acts, the assistant makes substitutions.
+    const mine = disk.world.clubs['club_08']!.squadIds;
+    expect(disk.log!.some((e) => e.type === 'SUBSTITUTION' && mine.includes(e.primaryPlayerId!))).toBe(true);
+    expect(await api.leaveLiveMatch()).toBeNull();
+    await expect(api.startLiveMatch(fixtureId)).rejects.toThrow('cannot be played');
+  });
 
+  it('finishes the match before any other command runs', async () => {
+    const { api, fixtureId, disk } = liveSetup(6);
+    await api.openCareer('live');
     await api.startLiveMatch(fixtureId);
-    await api.setDials({});
-    expect(disk.world).toEqual(before);
-    await expect(api.stepLiveMatch()).rejects.toThrow('No live match');
+    await api.setDials({ tempo: 'FAST' });
+    expect(disk.world.fixtures[fixtureId]!.status).toBe('COMPLETED');
+    expect(disk.world.clubs['club_08']!.tactics.tempo).toBe('FAST');
+  });
+
+  it.each([0, 1, 60, 110])('resumes a match closed after %i possessions exactly where the user stopped', async (steps) => {
+    const watch = async (close: boolean) => {
+      const { api, fixtureId, disk, store } = liveSetup(7);
+      const side = disk.world.fixtures[fixtureId]!.homeClubId === 'club_08' ? 'home' : 'away';
+      await api.openCareer('live');
+      let { step } = await api.startLiveMatch(fixtureId);
+      const seen: MatchEvent[] = [];
+      for (let i = 0; i < steps; i++) {
+        if (i === 30) {
+          await api.applyLiveTactics({ formation: '3-5-2', mentality: 'ATTACKING' });
+          await api.substituteLive(step.activeLineups[side][10]!, step.activeTactics[side].benchIds[8]!);
+        }
+        ({ step } = await api.stepLiveMatch());
+        seen.push(...step.events);
+      }
+      if (close) {
+        expect(disk.world.fixtures[fixtureId]!.status).toBe('SCHEDULED');
+        const reopened = await createSimApi(store).openCareer('live');
+        expect(reopened.playedFixtureId).toBe(fixtureId);
+      } else await api.leaveLiveMatch();
+      expect(disk.log!.slice(0, seen.length)).toEqual(seen);
+      expect((await createSimApi(store).openCareer('live')).playedFixtureId).toBeNull();
+      return { world: disk.world, log: disk.log };
+    };
+    expect(await watch(true)).toEqual(await watch(false));
+  });
+
+  it('still opens a career whose unfinished match cannot be rebuilt', async () => {
+    const { api, fixtureId, disk } = liveSetup(7);
+    disk.live = { fixtureId, steps: 5, changes: [{ step: 2, tactics: { formation: 'nonsense' as never } }] };
+    const opened = await api.openCareer('live');
+    expect(opened.playedFixtureId).toBeNull();
+    expect(opened.world.fixtures[fixtureId]!.status).toBe('SCHEDULED');
+    await api.startLiveMatch(fixtureId);
   });
 
   it('applies changes from the next possession and never sends an event twice', async () => {
@@ -237,6 +286,52 @@ describe('live playback', () => {
     expect(player.getView().feed).toHaveLength(events); // paused
     player.togglePause();
     await watch(player, () => player.getView().feed.some((e) => e.type === 'SUBSTITUTION' && e.primaryPlayerId === inn));
+  });
+
+  it('shows a substitute in a highlight that follows the change', async () => {
+    const { world, fixtureId } = playable(4);
+    const session = openMatch(world, fixtureId, { recordEvents: true, humanControls: true });
+    const before = session.step();
+    const side = world.fixtures[fixtureId]!.homeClubId === 'club_08' ? 'HOME' : 'AWAY';
+    const { lineupIds, benchIds } = before.activeTactics[side === 'HOME' ? 'home' : 'away'];
+    const [out, inn] = [lineupIds[10]!, benchIds[8]!];
+    session.substitute(side, out, inn);
+    const after = session.step();
+    // The first possession long enough to hide the change: mark its last event as the only highlight.
+    const change = after.events.find((e) => e.type === 'SUBSTITUTION')!;
+    const play = [...after.events.filter((e) => e !== change), ...before.events].slice(0, 5).map((e) => ({ ...e, isHighlight: false }));
+    play[play.length - 1] = { ...play.at(-1)!, isHighlight: true };
+    const step = { ...after, events: [change, ...play] };
+    expect(highlightWindow(step.events)!.skipped).toContain(change);
+
+    let sent = false;
+    const player = new LiveMatchPlayer({
+      start: async () => ({ step: before, update: null }),
+      step: async () => { if (sent) return new Promise(() => undefined); sent = true; return { step, update: null }; },
+    } as never, () => undefined);
+    let shown = 0;
+    await watch(player, () => {
+      const seen = player.getView().feed;
+      if (!seen.includes(change) || seen.length === step.events.length) return seen.length === step.events.length;
+      const ids = player.frame(0)!.players.map((p) => p.id);
+      if (seen.length > 1) {
+        shown++;
+        expect(ids).toContain(inn);
+        expect(ids).not.toContain(out);
+      }
+      return false;
+    });
+    expect(shown).toBeGreaterThan(10);
+    const shapes = shapesOf(before);
+    expect(applyShapeEvents(shapes, [change])[side].slots).toContain(inn);
+  });
+
+  it('honours a skip asked for while a possession is loading', async () => {
+    const { player, status, disk } = await begin(10);
+    void player.skipToEnd(); // the match itself is still being opened
+    for (let i = 0; i < 20 && status() !== 'FINISHED'; i++) await new Promise((r) => setImmediate(r));
+    expect(status()).toBe('FINISHED');
+    expect(player.getView().feed).toEqual(disk.log);
   });
 
   it('skips to the end with a complete feed', async () => {

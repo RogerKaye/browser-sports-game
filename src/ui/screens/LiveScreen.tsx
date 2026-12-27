@@ -17,25 +17,47 @@ import { Ratings, Report, TeamStats } from './MatchReportScreen';
 
 const DESKTOP = '(min-width: 1024px)';
 
-/** Owns the live match: it exists while this screen is open, and leaving early calls it off. */
+/**
+ * The match on screen. It is kept outside React because React may unmount and remount a screen without
+ * the user having left, which must not end the match.
+ */
+let current: { fixtureId: string; player: LiveMatchPlayer; leaving?: ReturnType<typeof setTimeout> } | null = null;
+
+function openPlayer(fixtureId: string): LiveMatchPlayer {
+  if (current?.fixtureId === fixtureId) {
+    clearTimeout(current.leaving);
+    return current.player;
+  }
+  const player = new LiveMatchPlayer(
+    {
+      start: () => sim.call('startLiveMatch', fixtureId),
+      step: () => sim.call('stepLiveMatch'),
+      finish: () => sim.call('finishLiveMatch'),
+      tactics: (patch) => sim.call('applyLiveTactics', patch),
+      substitute: (outId, inId) => sim.call('substituteLive', outId, inId),
+    },
+    useApp.getState().acceptLive,
+  );
+  current = { fixtureId, player };
+  return player;
+}
+
+/** Stops watching. The assistant finishes a match that is not over yet. */
+function leaveMatch(fixtureId: string): Promise<void> {
+  if (current?.fixtureId !== fixtureId) return Promise.resolve();
+  clearTimeout(current.leaving);
+  current.player.close();
+  current = null;
+  return useApp.getState().leaveLive();
+}
+
+/** Leaving this screen in any way, including Back, leaves the match. */
 export function LiveScreen({ fixtureId }: { fixtureId: string }) {
   const [player, setPlayer] = useState<LiveMatchPlayer | null>(null);
   useEffect(() => {
-    const live = new LiveMatchPlayer(
-      {
-        start: () => sim.call('startLiveMatch', fixtureId),
-        step: () => sim.call('stepLiveMatch'),
-        finish: () => sim.call('finishLiveMatch'),
-        tactics: (patch) => sim.call('applyLiveTactics', patch),
-        substitute: (outId, inId) => sim.call('substituteLive', outId, inId),
-      },
-      useApp.getState().acceptLive,
-    );
-    setPlayer(live);
+    setPlayer(openPlayer(fixtureId));
     return () => {
-      live.close();
-      // Does nothing once the match has been completed.
-      void sim.call('abandonLiveMatch').catch(() => undefined);
+      if (current?.fixtureId === fixtureId) current.leaving = setTimeout(() => void leaveMatch(fixtureId), 0);
     };
   }, [fixtureId]);
   return player ? <LiveMatch player={player} fixtureId={fixtureId} /> : null;
@@ -51,6 +73,7 @@ function LiveMatch({ player, fixtureId }: { player: LiveMatchPlayer; fixtureId: 
   const view = useSyncExternalStore(player.subscribe, player.getView);
   const [tab, setTab] = useState<Tab>('feed');
   const [leaving, setLeaving] = useState(false);
+  const [leavingBusy, setLeavingBusy] = useState(false);
   const [adjusting, setAdjusting] = useState(false);
   const { go, showToast } = useApp.getState();
   const fixture = world.fixtures[fixtureId];
@@ -72,6 +95,12 @@ function LiveMatch({ player, fixtureId }: { player: LiveMatchPlayer; fixtureId: 
   const kits = getClashFreeKit(home, away);
   const mySide = myClub(world).id === home.id ? 'home' : 'away';
   const continueOn = (): void => go({ screen: 'match', id: fixtureId }, true);
+  const leave = async (): Promise<void> => {
+    setLeavingBusy(true);
+    await leaveMatch(fixtureId);
+    const played = useApp.getState().world?.fixtures[fixtureId]?.status === 'COMPLETED';
+    go(played ? { screen: 'match', id: fixtureId } : { screen: 'home' }, true);
+  };
   const resume = (): void => {
     setAdjusting(false);
     player.startSecondHalf();
@@ -118,10 +147,10 @@ function LiveMatch({ player, fixtureId }: { player: LiveMatchPlayer; fixtureId: 
       {leaving && view.status !== 'FINISHED' && (
         <Dialog label="Leave match">
           <p className="font-semibold">Leave this match?</p>
-          <p className="mt-1 text-sm text-muted">It will not count, and you can play it again from the start.</p>
+          <p className="mt-1 text-sm text-muted">Your assistant will finish it for you, and the result will count.</p>
           <div className="mt-4 flex gap-2">
-            <Button variant="danger" className="flex-1" onClick={() => go({ screen: 'home' }, true)}>Leave</Button>
-            <Button className="flex-1" autoFocus onClick={() => setLeaving(false)}>Stay</Button>
+            <Button variant="danger" className="flex-1" disabled={leavingBusy} onClick={() => void leave()}>Leave</Button>
+            <Button className="flex-1" autoFocus disabled={leavingBusy} onClick={() => setLeaving(false)}>Stay</Button>
           </div>
         </Dialog>
       )}

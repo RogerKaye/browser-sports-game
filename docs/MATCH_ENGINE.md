@@ -223,6 +223,7 @@ export interface MatchSession {
   step(): MatchStepResult;        // Advances 1 possession (or halftime/fulltime marker)
   applyTactics(side: 'HOME' | 'AWAY', patch: Partial<Pick<Tactics, 'mentality' | 'pressing' | 'tempo' | 'width' | 'formation'>>): void;
   substitute(side: 'HOME' | 'AWAY', playerOutId: string, playerInId: string): { ok: boolean; error?: string };
+  handOver(side: 'HOME' | 'AWAY'): void;  // the AI manager runs this side from now on
   getSnapshot(): MatchStepResult;
   runToCompletion(): MatchResult;
   getInjuries(): MatchInjury[];   // { playerId, injury }: MatchResult has no injury field

@@ -45,6 +45,8 @@ interface AppState {
   simMonth(): Promise<void>;
   simSeason(): Promise<void>;
   startNextSeason(): Promise<void>;
+  /** Has the assistant finish the live match, if one is still in progress. */
+  leaveLive(): Promise<void>;
   /** Takes over the world a live match has just stored. */
   acceptLive(update: WorldUpdate): void;
   setDials(dials: TacticalDials): Promise<void>;
@@ -83,6 +85,15 @@ export const useApp = create<AppState>()((set, get) => {
       accept(update);
       done?.(update);
     });
+
+  /** Tells the user how a match ended that they did not see to the end. */
+  const assistantDone = ({ world, playedFixtureId, saveError }: WorldUpdate): void => {
+    const fixture = playedFixtureId ? world.fixtures[playedFixtureId] : undefined;
+    const result = fixture?.resultId ? world.results[fixture.resultId] : undefined;
+    if (!result || saveError) return;
+    const [home, away] = [world.clubs[result.homeClubId], world.clubs[result.awayClubId]];
+    get().showToast(`Your assistant finished the match: ${home?.shortName} ${result.homeGoals}-${result.awayGoals} ${away?.shortName}`);
+  };
 
   const showMatch = (update: WorldUpdate): void => {
     if (update.playedFixtureId) get().go({ screen: 'match', id: update.playedFixtureId });
@@ -127,7 +138,11 @@ export const useApp = create<AppState>()((set, get) => {
     openCareer: (saveId) =>
       run('Loading career', async () => {
         try {
-          accept(await sim.call('openCareer', saveId));
+          const update = await sim.call('openCareer', saveId);
+          // Go to the report before the career shows, or the live screen would try to open the finished match.
+          if (update.playedFixtureId) get().navigate({ saveId, screen: 'match', id: update.playedFixtureId }, true);
+          accept(update);
+          assistantDone(update);
         } catch (e) {
           get().navigate({ saveId: null }, true);
           throw e;
@@ -164,6 +179,18 @@ export const useApp = create<AppState>()((set, get) => {
     simMonth: () => command('Simulating month', () => sim.call('simMonth')),
     simSeason: () => command('Simulating season', () => sim.call('simSeason')),
     startNextSeason: () => command('Starting new season', () => sim.call('startNextSeason')),
+    // Not through `run`: it drops commands while another one runs, and this one must not be lost.
+    // The worker queues it behind whatever is running.
+    leaveLive: async () => {
+      try {
+        const update = await sim.call('leaveLiveMatch');
+        if (!update) return;
+        accept(update);
+        assistantDone(update);
+      } catch (e) {
+        get().showToast(errorText(e), 'error');
+      }
+    },
     acceptLive: accept,
     setDials: (dials) => command('Updating tactics', () => sim.call('setDials', dials)),
     setFormation: (formation) => command('Changing formation', () => sim.call('setFormation', formation)),

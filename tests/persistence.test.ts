@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createWorld, SCHEMA_VERSION } from '../src/engine';
 import type { MatchEvent, WorldState } from '../src/engine';
-import { deleteSave, exportSave, importSave, listSaves, migrateWorld, readSave, readMatchLog, SoccerDB, writeMatchLog, writeSave } from '../src/storage';
+import { deleteSave, exportSave, importSave, listSaves, migrateWorld, readSave, readLive, readMatchLog, SoccerDB, writeLive, writeMatchLog, writeSave } from '../src/storage';
 import { createSimApi, dispatch } from '../src/worker/handler';
 import type { SaveStore } from '../src/worker/handler';
 
@@ -12,6 +12,7 @@ function setup() {
   const db = new SoccerDB(`test_${++count}`);
   open.push(db);
   const store: SaveStore = { read: (id) => readSave(id, db), write: (w, name) => writeSave(w, name, db),
+    readLive: (id) => readLive(id, db), writeLive: (id, journal) => writeLive(id, journal, db),
     writeMatchLog: (id, fixtureId, events) => writeMatchLog(id, fixtureId, events, db),
   };
   return { db, store, api: createSimApi(store) };
@@ -20,6 +21,20 @@ const career = { saveId: 'save_a', seed: 31, managerName: 'Sam', clubId: 'club_0
 afterEach(() => { for (const db of open.splice(0)) db.close(); });
 
 describe('save slots', () => {
+  it('ends a live journal with the next save, and deletes it with the career', async () => {
+    const { db } = setup();
+    const world = createWorld({ seed: 1, saveId: 'one', humanClubId: 'club_01' });
+    const journal = { fixtureId: 'f', steps: 3, changes: [] };
+    await writeSave(world, 'First', db);
+    await writeLive('one', journal, db);
+    expect(await readLive('one', db)).toMatchObject(journal);
+    await writeSave(world, undefined, db);
+    expect(await readLive('one', db)).toBeNull();
+    await writeLive('one', journal, db);
+    await deleteSave('one', db);
+    expect(await readLive('one', db)).toBeNull();
+  });
+
   it('lists newest first, keeps the name and creation date, and deletes everything', async () => {
     const { db } = setup();
     const world = createWorld({ seed: 1, saveId: 'one', humanClubId: 'club_01' });
@@ -141,7 +156,7 @@ describe('simulation worker API', () => {
     const api = createSimApi({
       read: async () => world.current!,
       write: async (w) => { if (fail) throw new Error('disk full'); world.current = structuredClone(w); },
-      writeMatchLog: async () => undefined,
+      writeMatchLog: async () => undefined, readLive: async () => null, writeLive: async () => undefined,
     });
     await api.createCareer(career);
     fail = true;
