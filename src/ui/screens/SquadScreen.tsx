@@ -6,7 +6,7 @@ import { useApp } from '../../store';
 import { myClub, squadOf, useSubTab, useWorld } from '../../store/selectors';
 import { Bar, Button, Card, PosTag, RatingBadge, Segmented, StatusBadges } from '../components/basics';
 import { PlayerTable } from '../components/PlayerTables';
-import { fullName, ratingColor, shortName } from '../lib/format';
+import { fullName, money, ratingColor, shortName } from '../lib/format';
 
 type Tab = 'lineup' | 'stats' | 'attributes' | 'contracts';
 const TABS: Array<{ value: Tab; label: string }> = [
@@ -22,8 +22,31 @@ export function SquadScreen() {
     <div className="space-y-4">
       <h1 className="sr-only">Squad</h1>
       <Segmented label="Squad view" options={TABS} value={tab} onChange={setTab} />
+      {tab === 'contracts' && <ClubFinances club={club} />}
       {tab === 'lineup' ? <Lineup world={world} club={club} /> : <PlayerTable players={squadOf(world, club)} view={tab} />}
     </div>
+  );
+}
+
+function ClubFinances({ club }: { club: Club }) {
+  const { balance, transferBudget, currentWagesWeekly: wages, wageBudgetWeekly: budget } = club.finances;
+  const usage = budget > 0 ? Math.min(100, Math.max(0, (100 * wages) / budget)) : 100;
+  return (
+    <Card title="Club Finances">
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm tabular-nums sm:grid-cols-3">
+        <div><dt className="mb-1 text-xs text-muted">Cash balance</dt><dd className="font-semibold">{money(balance)}</dd></div>
+        <div><dt className="mb-1 text-xs text-muted">Transfer budget</dt><dd className="font-semibold">{money(transferBudget)}</dd></div>
+        <div className="col-span-2 sm:col-span-1">
+          <dt className="mb-1 text-xs text-muted">Weekly wages</dt>
+          <dd className="font-semibold">
+            {money(wages)} / {money(budget)}
+            <span className="mt-1.5 block">
+              <Bar value={usage} label="Wage budget used" color={wages > budget ? 'var(--color-poor)' : 'var(--color-accent)'} />
+            </span>
+          </dd>
+        </div>
+      </dl>
+    </Card>
   );
 }
 
@@ -55,7 +78,10 @@ function Lineup({ world, club }: { world: WorldState; club: Club }) {
 
   return (
     <div className="space-y-4">
-      <div className="sticky top-[57px] z-20 -mx-3 flex min-h-14 items-center gap-2 bg-app px-3 py-1.5 sm:mx-0 sm:px-0">
+      <div
+        className="sticky z-20 -mx-3 flex min-h-14 items-center gap-2 bg-app px-3 py-1.5 sm:mx-0 sm:px-0"
+        style={{ top: 'calc(57px + env(safe-area-inset-top))' }}
+      >
         <p className="min-w-0 flex-1 truncate text-sm text-muted" aria-live="polite">
           {selected ? <>Swap <strong className="text-ink">{selected.lastName}</strong> with…</> : 'Tap two players to swap them.'}
         </p>
@@ -143,9 +169,9 @@ function MiniPitch({ club, players, selectedId, onTap }: {
           <button
             key={slot.slotIndex} type="button" onClick={() => onTap(p.id)} aria-pressed={p.id === selectedId}
             aria-label={`${slot.role} ${fullName(p)}, rating ${rating}, fitness ${Math.round(p.fitness)}`}
-            className="absolute flex w-[68px] -translate-x-1/2 -translate-y-1/2 flex-col items-center"
+            className="absolute flex w-[56px] -translate-x-1/2 -translate-y-1/2 flex-col items-center"
             // The pitch runs upwards; its 79-unit playing range is stretched over the visible height.
-            style={{ left: `${10 + slot.baseY * 0.8}%`, top: `${91 - ((slot.baseX - 6) / 71) * 80}%` }}
+            style={{ left: `${7 + slot.baseY * 0.86}%`, top: `${91 - ((slot.baseX - 6) / 71) * 80}%` }}
           >
             <span
               className={`flex size-11 items-center justify-center rounded-full ${p.id === selectedId ? 'ring-4 ring-accent' : ''}`}

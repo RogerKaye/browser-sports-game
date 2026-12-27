@@ -134,6 +134,16 @@ describe('simulation worker API', () => {
     expect(update.world.clubs['club_08']!.tactics.mentality).toBe('ATTACKING');
   });
 
+  it('picks the same random club for the same seed', async () => {
+    const pick = async (seed: number): Promise<string> => {
+      const { world } = await setup().api.createCareer({ ...career, seed, clubId: 'RANDOM' });
+      return world.managers[world.humanManagerId]!.clubId!;
+    };
+    expect(await pick(77)).toBe(await pick(77));
+    const clubs = new Set(await Promise.all([1, 2, 3, 4, 5, 6].map(pick)));
+    expect(clubs.size).toBeGreaterThan(1);
+  });
+
   it('previews the same clubs the career will have', async () => {
     const { api } = setup();
     const clubs = await api.previewClubs(career.seed);

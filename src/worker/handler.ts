@@ -1,5 +1,5 @@
 import {
-  advanceDay, assignHumanToClub, autoPick, bestElevenOvr, createWorld, humanClubId, runOffseason, scheduledOn, setDials, setFormation, setTaker,
+  advanceDay, autoPick, bestElevenOvr, createWorld, humanClubId, runOffseason, scheduledOn, setDials, setFormation, setTaker,
   simDays, simToNextHumanMatch, simToSeasonEnd, swapPlayers,
 } from '../engine';
 import type { FormationId, MatchResult, SetPieceTakers, TacticalDials, WorldState } from '../engine';
@@ -118,12 +118,10 @@ export function createSimApi(store: SaveStore) {
 
     createCareer: (career: NewCareer): Promise<WorldUpdate> =>
       enqueue(async () => {
-        const world = createWorld({ seed: career.seed, saveId: career.saveId, humanManagerName: career.managerName });
-        const clubIds = Object.keys(world.clubs);
-        const clubId = career.clubId === 'RANDOM'
-          ? (clubIds[Math.floor(Math.random() * clubIds.length)] as string)
-          : career.clubId;
-        assignHumanToClub(world, clubId);
+        const world = createWorld({
+          seed: career.seed, saveId: career.saveId, humanManagerName: career.managerName, humanClubId: career.clubId,
+        });
+        const clubId = humanClubId(world)!;
         await store.write(world, `${career.managerName} · ${world.clubs[clubId]?.name}`);
         active = world;
         return { world: toClient(world), saveError: null, playedFixtureId: null };

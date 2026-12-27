@@ -24,6 +24,8 @@ interface AppState {
   /** Label of the running command; the UI blocks further commands while set. */
   pendingOp: string | null;
   toast: Toast | null;
+  /** Screens opened in this visit that Back can return to without leaving the app. */
+  historyDepth: number;
 
   navigate(route: Route, replace?: boolean): void;
   go(route: CareerRoute, replace?: boolean): void;
@@ -90,10 +92,11 @@ export const useApp = create<AppState>()((set, get) => {
     world: null,
     pendingOp: null,
     toast: null,
+    historyDepth: 0,
 
     navigate(route, replace = false) {
       window.history[replace ? 'replaceState' : 'pushState'](null, '', routeHash(route));
-      set({ route });
+      set((s) => ({ route, historyDepth: replace ? s.historyDepth : s.historyDepth + 1 }));
       window.scrollTo(0, 0);
     },
     go(route, replace) {
@@ -167,5 +170,7 @@ export const useApp = create<AppState>()((set, get) => {
   };
 });
 
-window.addEventListener('popstate', () => useApp.setState({ route: parseRoute(window.location.hash) }));
+window.addEventListener('popstate', () =>
+  useApp.setState((s) => ({ route: parseRoute(window.location.hash), historyDepth: Math.max(0, s.historyDepth - 1) })),
+);
 window.addEventListener('hashchange', () => useApp.setState({ route: parseRoute(window.location.hash) }));

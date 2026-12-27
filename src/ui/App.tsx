@@ -131,13 +131,17 @@ export function App() {
   const route = useApp((s) => s.route);
   const loadedId = useApp((s) => s.world?.saveId);
   const openCareer = useApp((s) => s.openCareer);
+  const pendingOp = useApp((s) => s.pendingOp);
   const needsLoad = route.saveId !== null && route.saveId !== loadedId;
   useEffect(() => {
-    if (needsLoad && route.saveId !== null) void openCareer(route.saveId);
-  }, [needsLoad, route.saveId, openCareer]);
+    // The store drops commands while another one runs, so wait for it and try again.
+    if (needsLoad && pendingOp === null && route.saveId !== null) void openCareer(route.saveId);
+  }, [needsLoad, pendingOp, route.saveId, openCareer]);
   return (
     <>
-      {route.saveId === null ? <NewCareerScreen /> : needsLoad ? null : (
+      {route.saveId === null ? <NewCareerScreen /> : needsLoad ? (
+        <p className="py-16 text-center text-sm text-muted">Loading career…</p>
+      ) : (
         <Shell screen={route.screen}><CareerScreen route={route} /></Shell>
       )}
       <Feedback />

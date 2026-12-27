@@ -24,7 +24,7 @@ export function LeagueScreen() {
       <h1 className="text-xl font-bold">{world.competitions[leagueId]?.name}</h1>
       <Segmented label="League view" options={TABS} value={tab} onChange={setTab} />
       {tab === 'table' && <StandingsTable world={world} rows={getLeagueTable(world, leagueId)} />}
-      {tab === 'fixtures' && <Fixtures world={world} leagueId={leagueId} />}
+      {tab === 'fixtures' && <Fixtures key={world.seasonNumber} world={world} leagueId={leagueId} />}
       {tab === 'leaders' && <Leaders world={world} leagueId={leagueId} />}
       {tab === 'history' && <History world={world} />}
     </div>
@@ -84,7 +84,7 @@ function StandingsTable({ world, rows }: { world: WorldState; rows: LeagueTableR
 function Fixtures({ world, leagueId }: { world: WorldState; leagueId: string }) {
   const mine = myClub(world).id;
   const all = Object.values(world.fixtures).filter((f) => f.competitionId === leagueId);
-  const last = Math.max(...all.map((f) => f.matchday));
+  const last = all.length > 0 ? Math.max(...all.map((f) => f.matchday)) : 1;
   const [matchday, setMatchday] = useState(() => nextFixture(world, mine)?.matchday ?? last);
   const shown = all.filter((f) => f.matchday === matchday);
   return (
