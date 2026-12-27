@@ -115,7 +115,7 @@ function LiveMatch({ player, fixtureId }: { player: LiveMatchPlayer; fixtureId: 
         {view.status === 'HALFTIME'
           ? <div className="px-2 pb-2"><Button variant="primary" className="w-full" onClick={resume}>Start Second Half</Button></div>
           : <SpeedBar view={view} player={player} />}
-        <Pitch player={player} world={world} view={view} kits={kits} flipped={mySide === 'away'} />
+        <Pitch player={player} world={world} view={view} kits={kits} flipped={(mySide === 'away') !== view.secondHalf} />
       </div>
 
       <div className="flex min-h-0 flex-[3] flex-col border-t border-line bg-panel lg:border-l lg:border-t-0">

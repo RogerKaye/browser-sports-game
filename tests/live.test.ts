@@ -254,8 +254,10 @@ describe('live playback', () => {
     });
     const first = await watch(player, () => status() === 'HALFTIME');
     expect(player.getView().feed.at(-1)!.type).toBe('HALFTIME');
+    expect(player.getView().secondHalf).toBe(false);
     await watch(player, () => true);
     player.startSecondHalf();
+    expect(player.getView().secondHalf).toBe(true);
     const second = await watch(player, () => status() === 'FINISHED');
     const view = player.getView();
     expect(goalsAhead).toBe(0); // the score never gives a goal away before it is shown

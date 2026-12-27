@@ -19,6 +19,8 @@ export interface LiveView {
   status: LiveStatus;
   error: string | null;
   speed: Speed;
+  /** True once the second half kicks off so the pitch switches ends. */
+  secondHalf: boolean;
   /** What the viewer has seen so far; the engine is up to one possession ahead. */
   minute: number;
   stoppageMinute: number;
@@ -36,7 +38,7 @@ export interface LiveView {
  */
 export class LiveMatchPlayer {
   private view: LiveView = {
-    status: 'LOADING', error: null, speed: 'HIGHLIGHTS', minute: 0, stoppageMinute: 0, homeScore: 0, awayScore: 0,
+    status: 'LOADING', error: null, speed: 'HIGHLIGHTS', secondHalf: false, minute: 0, stoppageMinute: 0, homeScore: 0, awayScore: 0,
     feed: [], banner: null, step: null,
   };
   private readonly listeners = new Set<() => void>();
@@ -83,7 +85,7 @@ export class LiveMatchPlayer {
   startSecondHalf(): void {
     if (this.view.status === 'HALFTIME' && this.shapes) {
       this.pose = kickoffPose(this.shapes);
-      this.set({ status: 'PLAYING' });
+      this.set({ status: 'PLAYING', secondHalf: true });
     }
   }
 
@@ -140,7 +142,7 @@ export class LiveMatchPlayer {
     this.shapes = shapesOf(this.latest);
     this.pose = kickoffPose(this.shapes);
     this.showStep();
-    this.set({ status: 'FINISHED', banner: null });
+    this.set({ status: 'FINISHED', secondHalf: true, banner: null });
   }
 
   // ---------------------------------------------------------------- internals
